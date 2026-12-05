@@ -1,0 +1,47 @@
+[project]
+name = "chainageverify-backend"
+version = "0.1.0"
+description = "National Highway DPR Technical Verification and IRC Compliance Engine"
+requires-python = ">=3.12"
+dependencies = [
+    "aiosqlite>=0.22.0",
+    "fastapi>=0.115.0",
+    "openai>=1.60.0",
+    "openpyxl>=3.1.5",
+    "pdfplumber>=0.11.0",
+    "pillow>=11.0.0",
+    "pydantic>=2.10.0",
+    "pydantic-settings>=2.7.0",
+    "pymupdf>=1.25.0",
+    "pyproj>=3.7.0",
+    "python-multipart>=0.0.20",
+    "python-pptx>=1.0.2",
+    "pyyaml>=6.0.2",
+    "reportlab>=4.2.0",
+    "sse-starlette>=2.2.0",
+    "uvicorn>=0.34.0",
+    "xlsxwriter>=3.2.0",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = true
+warn_required_dynamic_aliases = true
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["backend/tests"]
+pythonpath = [".", ".."]

@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: chainageverify-api
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: CORS_ORIGINS
+        value: http://localhost:3000,http://127.0.0.1:3000
+      - key: CORS_ORIGIN_REGEX
+        value: ^https://([a-z0-9-]+\.)?vercel\.app$
+      - key: DATA_DIR
+        value: /app/data
+      - key: SQLITE_DB_PATH
+        value: /app/data/chainageverify.db
+    disk:
+      name: chainageverify-data
+      mountPath: /app/data
+      sizeGB: 5

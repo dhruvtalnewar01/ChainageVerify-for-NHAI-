@@ -1,0 +1,55 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+!.env.*.example
+frontend/.env.local
+frontend/.env*.local
+
+# Confidential project data, SQLite databases & generated page crops
+data/
+data_e2e_tmp/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Local design guidelines, specs & source media
+.agents/
+.tools/
+.vercel/
+frontend/.vercel/
+*_frontend_design_rules.md
+*_master_prompt.md
+chainageverify_prd.md
+LOGO*.jpg
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+.coverage
+coverage.xml
+dist/
+build/
+
+# Node / Next.js
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/playwright-report/
+frontend/test-results/
+*.tsbuildinfo
+npm-debug.log*
+.pnpm-debug.log*
+
+# OS
+.DS_Store
+Thumbs.db
