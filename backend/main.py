@@ -1,0 +1,152 @@
+"""FastAPI application entrypoint, CORS, unified error handlers, health check, and lifecycle."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Any
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from backend.config import Settings, get_settings
+from backend.db.database import get_database
+from backend.models.api import ErrorDetail, ErrorEnvelope, HealthResponse
+from backend.routes._helpers import AppError, get_app_database, get_app_settings
+from backend.routes.audits import AuditPipelineBroker
+from backend.routes.audits import router as audits_router
+from backend.routes.benchmarks import router as benchmarks_router
+from backend.routes.chat import router as chat_router
+from backend.routes.projects import router as projects_router
+from backend.routes.reviews import router as reviews_router
+
+
+def _error_json_response(
+    status_code: int,
+    code: str,
+    message: str,
+    details: dict[str, Any] | None = None,
+) -> JSONResponse:
+    envelope = ErrorEnvelope(error=ErrorDetail(code=code, message=message, details=details or {}))
+    return JSONResponse(status_code=status_code, content=envelope.model_dump())
+
+
+def _http_status_to_code(status_code: int) -> str:
+    mapping = {
+        400: "VALIDATION_ERROR",
+        404: "NOT_FOUND",
+        409: "CONFLICT",
+        413: "FILE_TOO_LARGE",
+        422: "VALIDATION_ERROR",
+        503: "SERVICE_UNAVAILABLE",
+    }
+    return mapping.get(status_code, "HTTP_ERROR")
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    """Create and configure a FastAPI instance for ChainageVerify."""
+    cfg = settings or get_settings()
+    db_path = cfg.resolve_path(cfg.sqlite_db_path)
+    database = get_database(db_path)
+
+    @asynccontextmanager
+    async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+        await database.initialize()
+        cfg.resolve_path(cfg.data_dir).mkdir(parents=True, exist_ok=True)
+        yield
+        broker = getattr(application.state, "audit_broker", None)
+        if isinstance(broker, AuditPipelineBroker) and broker.tasks:
+            for task in list(broker.tasks):
+                task.cancel()
+            await asyncio.gather(*list(broker.tasks), return_exceptions=True)
+
+    app = FastAPI(
+        title="ChainageVerify API",
+        version="0.1.0",
+        description="National Highway DPR Technical Verification & IRC Compliance API",
+        lifespan=lifespan,
+        telemetry={
+            "tracing": False,
+            "metrics": False,
+            "logs": False,
+            "operation_spans": False,
+        },
+    )
+    app.state.settings = cfg
+    app.state.db = database
+    app.state.audit_broker = AuditPipelineBroker()
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=cfg.cors_origins,
+        allow_origin_regex=cfg.cors_origin_regex,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    @app.exception_handler(AppError)
+    async def _handle_app_error(_: Request, exc: AppError) -> JSONResponse:
+        return _error_json_response(exc.status_code, exc.code, exc.message, exc.details)
+
+    @app.exception_handler(RequestValidationError)
+    async def _handle_validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
+        return _error_json_response(
+            422,
+            "VALIDATION_ERROR",
+            "Request payload or parameter validation failed.",
+            {"errors": exc.errors()},
+        )
+
+    @app.exception_handler(StarletteHTTPException)
+    async def _handle_http_exception(_: Request, exc: StarletteHTTPException) -> JSONResponse:
+        return _error_json_response(
+            exc.status_code,
+            _http_status_to_code(exc.status_code),
+            str(exc.detail),
+        )
+
+    @app.exception_handler(Exception)
+    async def _handle_unexpected(_: Request, exc: Exception) -> JSONResponse:
+        return _error_json_response(
+            500,
+            "INTERNAL_ERROR",
+            "An unexpected internal server error occurred.",
+            {"exception_type": type(exc).__name__},
+        )
+
+    @app.get("/api/v1/health", response_model=HealthResponse, tags=["health"])
+    async def health_check(request: Request) -> HealthResponse | JSONResponse:
+        cur_settings = get_app_settings(request)
+        cur_db = get_app_database(request)
+        try:
+            async with cur_db.connection() as conn:
+                async with conn.execute("SELECT 1;") as cur:
+                    await cur.fetchone()
+        except Exception as exc:
+            return _error_json_response(
+                503,
+                "DB_UNREACHABLE",
+                "SQLite database connection check failed.",
+                {"exception_type": type(exc).__name__},
+            )
+        return HealthResponse(
+            status="ok",
+            sqlite="connected",
+            openai_key_configured=cur_settings.openai_key_configured,
+        )
+
+    app.include_router(projects_router)
+    app.include_router(audits_router)
+    app.include_router(reviews_router)
+    app.include_router(benchmarks_router)
+    app.include_router(chat_router)
+
+    return app
+
+
+app = create_app()

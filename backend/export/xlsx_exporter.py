@@ -1,0 +1,343 @@
+"""Multi-sheet Technical Scrutiny Matrix Excel (.xlsx) exporter."""
+
+from __future__ import annotations
+
+import io
+import json
+from collections import Counter
+from typing import Any
+
+import openpyxl  # type: ignore[import-untyped]
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side  # type: ignore[import-untyped]
+from openpyxl.utils import get_column_letter  # type: ignore[import-untyped]
+
+from backend.ingest.chainage import format_chainage
+from backend.rules.models import resolve_governing_irc_standard
+
+_HEADER_FILL = PatternFill(start_color="0F172A", end_color="0F172A", fill_type="solid")
+_HEADER_FONT = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+_SUBHEADER_FILL = PatternFill(start_color="E2E8F0", end_color="E2E8F0", fill_type="solid")
+_SUBHEADER_FONT = Font(name="Calibri", size=11, bold=True, color="0F172A")
+_BODY_FONT = Font(name="Calibri", size=10, color="0F172A")
+_THIN_BORDER = Border(
+    left=Side(style="thin", color="CBD5E1"),
+    right=Side(style="thin", color="CBD5E1"),
+    top=Side(style="thin", color="CBD5E1"),
+    bottom=Side(style="thin", color="CBD5E1"),
+)
+
+_SEVERITY_STYLES: dict[str, tuple[PatternFill, Font]] = {
+    "CRITICAL": (
+        PatternFill(start_color="FEE2E2", end_color="FEE2E2", fill_type="solid"),
+        Font(name="Calibri", size=10, bold=True, color="991B1B"),
+    ),
+    "MAJOR": (
+        PatternFill(start_color="FEF3C7", end_color="FEF3C7", fill_type="solid"),
+        Font(name="Calibri", size=10, bold=True, color="92400E"),
+    ),
+    "MINOR": (
+        PatternFill(start_color="DBEAFE", end_color="DBEAFE", fill_type="solid"),
+        Font(name="Calibri", size=10, bold=True, color="1E40AF"),
+    ),
+    "ADVISORY": (
+        PatternFill(start_color="F1F5F9", end_color="F1F5F9", fill_type="solid"),
+        Font(name="Calibri", size=10, bold=True, color="334155"),
+    ),
+}
+
+
+def _parse_prov_ids(raw: Any) -> list[str]:
+    if isinstance(raw, list):
+        return [str(x) for x in raw]
+    if isinstance(raw, str):
+        try:
+            loaded = json.loads(raw)
+            if isinstance(loaded, list):
+                return [str(x) for x in loaded]
+        except Exception:
+            return []
+    return []
+
+
+def _format_sources(
+    prov_ids: list[str],
+    provenance_by_id: dict[str, dict[str, Any]],
+) -> str:
+    refs: list[str] = []
+    for pid in prov_ids:
+        sp = provenance_by_id.get(pid)
+        if sp is None:
+            continue
+        fname = sp.get("file_name") or sp.get("file_id") or "source"
+        loc = sp.get("location_ref") or ""
+        refs.append(f"{fname} [{loc}]")
+    return "; ".join(refs) if refs else "N/A"
+
+
+def _style_table_sheet(
+    ws: Any, headers: list[str], rows: list[list[Any]], sev_col_idx: int | None = None
+) -> None:
+    ws.append(headers)
+    for col_i in range(1, len(headers) + 1):
+        cell = ws.cell(row=1, column=col_i)
+        cell.fill = _HEADER_FILL
+        cell.font = _HEADER_FONT
+        cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+        cell.border = _THIN_BORDER
+    ws.row_dimensions[1].height = 24
+    ws.freeze_panes = "A2"
+
+    for r_idx, row_vals in enumerate(rows, start=2):
+        ws.append(row_vals)
+        for c_idx in range(1, len(headers) + 1):
+            cell = ws.cell(row=r_idx, column=c_idx)
+            cell.font = _BODY_FONT
+            cell.border = _THIN_BORDER
+            cell.alignment = Alignment(horizontal="left", vertical="top", wrap_text=True)
+            if sev_col_idx is not None and c_idx == sev_col_idx:
+                sev_key = str(cell.value or "").upper()
+                if sev_key in _SEVERITY_STYLES:
+                    fill, font = _SEVERITY_STYLES[sev_key]
+                    cell.fill = fill
+                    cell.font = font
+
+    for col_i in range(1, len(headers) + 1):
+        max_len = len(str(headers[col_i - 1]))
+        for r_i in range(2, len(rows) + 2):
+            val = ws.cell(row=r_i, column=col_i).value
+            if val is not None:
+                lines = str(val).splitlines()
+                first_line = lines[0] if lines else ""
+                max_len = max(max_len, len(first_line))
+        ws.column_dimensions[get_column_letter(col_i)].width = max(12, min(52, max_len + 4))
+
+
+def export_findings_xlsx(
+    project: dict[str, Any],
+    audit_run: dict[str, Any],
+    findings: list[dict[str, Any]],
+    provenance_by_id: dict[str, dict[str, Any]],
+    include_unverified: bool = False,
+) -> bytes:
+    """Generate a styled multi-sheet Technical Scrutiny Matrix ``.xlsx`` binary."""
+    wb = openpyxl.Workbook()
+
+    verified = [f for f in findings if int(f.get("provenance_verified", 0)) == 1]
+    quarantined = [f for f in findings if int(f.get("provenance_verified", 0)) == 0]
+
+    governing_irc = resolve_governing_irc_standard(
+        str(project.get("irc_standard", "AUTO")),
+        str(project["detected_irc_standard"]) if project.get("detected_irc_standard") else None,
+    )
+
+    # Sheet 1: Executive Summary
+    ws_sum = wb.active
+    ws_sum.title = "Executive Summary"
+    ws_sum.append(["ChainageVerify - Technical Scrutiny Observation Matrix"])
+    ws_sum["A1"].font = Font(name="Calibri", size=15, bold=True, color="0F172A")
+    ws_sum.append([])
+
+    meta_rows: list[list[Any]] = [
+        ["Project Name", str(project.get("name", ""))],
+        ["Project ID", str(project.get("id", ""))],
+        ["Governing IRC Standard", governing_irc],
+        ["Terrain Class", str(project.get("terrain_class") or "PLAIN_ROLLING")],
+        ["Audit Run ID", str(audit_run.get("id", ""))],
+        ["Audit Status", str(audit_run.get("status", ""))],
+        ["Completed At (UTC)", str(audit_run.get("completed_at") or "")],
+        [
+            "API Tokens (In / Out)",
+            (
+                f"{int(audit_run.get('api_tokens_in', 0)):,} / "
+                f"{int(audit_run.get('api_tokens_out', 0)):,}"
+            ),
+        ],
+        ["Estimated LLM Cost (USD)", float(audit_run.get("estimated_cost_usd", 0.0))],
+    ]
+    for row in meta_rows:
+        ws_sum.append(row)
+        r_num = ws_sum.max_row
+        ws_sum.cell(row=r_num, column=1).font = _SUBHEADER_FONT
+        ws_sum.cell(row=r_num, column=1).fill = _SUBHEADER_FILL
+        ws_sum.cell(row=r_num, column=1).border = _THIN_BORDER
+        val_cell = ws_sum.cell(row=r_num, column=2)
+        val_cell.font = _BODY_FONT
+        val_cell.border = _THIN_BORDER
+        if row[0] == "Estimated LLM Cost (USD)":
+            val_cell.number_format = "$#,##0.0000"
+
+    ws_sum.append([])
+    ws_sum.append(["Severity Tally (Verified Findings)", "Count"])
+    hdr_row = ws_sum.max_row
+    for c_i in (1, 2):
+        c = ws_sum.cell(row=hdr_row, column=c_i)
+        c.fill = _HEADER_FILL
+        c.font = _HEADER_FONT
+        c.border = _THIN_BORDER
+
+    sev_counts = Counter(str(f.get("severity", "")) for f in verified)
+    for sev in ("CRITICAL", "MAJOR", "MINOR", "ADVISORY"):
+        ws_sum.append([sev, sev_counts.get(sev, 0)])
+        r_num = ws_sum.max_row
+        c1 = ws_sum.cell(row=r_num, column=1)
+        c2 = ws_sum.cell(row=r_num, column=2)
+        fill, font = _SEVERITY_STYLES[sev]
+        c1.fill = fill
+        c1.font = font
+        c1.border = _THIN_BORDER
+        c2.font = _BODY_FONT
+        c2.border = _THIN_BORDER
+        c2.number_format = "#,##0"
+
+    ws_sum.append(["Total Verified Findings", len(verified)])
+    ws_sum.cell(row=ws_sum.max_row, column=2).number_format = "#,##0"
+    ws_sum.append(["Quarantined Findings (Unverified)", len(quarantined)])
+    ws_sum.cell(row=ws_sum.max_row, column=2).number_format = "#,##0"
+
+    ws_sum.append([])
+    ws_sum.append(["Officer Disposition Tally", "Count"])
+    disp_hdr = ws_sum.max_row
+    for c_i in (1, 2):
+        c = ws_sum.cell(row=disp_hdr, column=c_i)
+        c.fill = _HEADER_FILL
+        c.font = _HEADER_FONT
+        c.border = _THIN_BORDER
+    disp_counts = Counter(str(f.get("review_status", "PENDING")) for f in verified)
+    for status in ("PENDING", "ACCEPTED", "OVERRIDDEN", "NOT_APPLICABLE"):
+        ws_sum.append([status, disp_counts.get(status, 0)])
+        r_num = ws_sum.max_row
+        ws_sum.cell(row=r_num, column=1).border = _THIN_BORDER
+        ws_sum.cell(row=r_num, column=2).border = _THIN_BORDER
+        ws_sum.cell(row=r_num, column=2).number_format = "#,##0"
+
+    ws_sum.column_dimensions["A"].width = 36
+    ws_sum.column_dimensions["B"].width = 48
+
+    # Sheet 2: Verified Findings
+    ws_ver = wb.create_sheet("Verified Findings")
+    ver_headers = [
+        "Finding ID",
+        "Rule ID",
+        "Suite",
+        "Severity",
+        "Chainage",
+        "Title",
+        "Extracted DPR Value",
+        "Governing IRC / Rule",
+        "IRC Clause Ref",
+        "Observation Summary",
+        "Suggested Compliance Action",
+        "Source References",
+        "Review Status",
+        "Officer Name",
+        "Officer Remark",
+        "Reviewed At",
+    ]
+    ver_rows: list[list[Any]] = []
+    for f in verified:
+        prov_ids = _parse_prov_ids(f.get("provenance_ids_json"))
+        ch_m = f.get("chainage_m")
+        ch_str = format_chainage(float(ch_m)) if ch_m is not None else "Project-wide"
+        ver_rows.append(
+            [
+                str(f.get("id", "")),
+                str(f.get("rule_id", "")),
+                str(f.get("suite", "")),
+                str(f.get("severity", "")),
+                ch_str,
+                str(f.get("title", "")),
+                str(f.get("extracted_value_summary", "")),
+                str(f.get("expected_rule_summary", "")),
+                str(f.get("irc_clause_ref", "")),
+                str(f.get("observation_text", "")),
+                str(f.get("suggested_action", "")),
+                _format_sources(prov_ids, provenance_by_id),
+                str(f.get("review_status", "PENDING")),
+                str(f.get("officer_name") or ""),
+                str(f.get("officer_remark") or ""),
+                str(f.get("reviewed_at") or ""),
+            ]
+        )
+    _style_table_sheet(ws_ver, ver_headers, ver_rows, sev_col_idx=4)
+
+    # Sheet 3: Quarantined Findings
+    ws_quar = wb.create_sheet("Quarantined Findings")
+    quar_headers = [
+        "Finding ID",
+        "Rule ID",
+        "Suite",
+        "Severity",
+        "Chainage",
+        "Title",
+        "Extracted Value",
+        "Quarantine Reason",
+        "Observation Text",
+    ]
+    quar_rows: list[list[Any]] = []
+    if include_unverified:
+        for f in quarantined:
+            ch_m = f.get("chainage_m")
+            ch_str = format_chainage(float(ch_m)) if ch_m is not None else "Project-wide"
+            quar_rows.append(
+                [
+                    str(f.get("id", "")),
+                    str(f.get("rule_id", "")),
+                    str(f.get("suite", "")),
+                    str(f.get("severity", "")),
+                    ch_str,
+                    str(f.get("title", "")),
+                    str(f.get("extracted_value_summary", "")),
+                    "Failed Deterministic Provenance Gate (provenance_verified=0)",
+                    str(f.get("observation_text", "")),
+                ]
+            )
+    elif quarantined:
+        quar_rows.append(
+            [
+                "-",
+                "-",
+                "-",
+                "ADVISORY",
+                "-",
+                f"{len(quarantined)} finding(s) suppressed by Provenance Gate",
+                "-",
+                "Exported with include_unverified=false",
+                "Re-export with include_unverified=true to inspect quarantined candidates.",
+            ]
+        )
+    _style_table_sheet(ws_quar, quar_headers, quar_rows, sev_col_idx=4)
+
+    # Sheet 4: Officer Disposition Log
+    ws_log = wb.create_sheet("Officer Disposition Log")
+    log_headers = [
+        "Finding ID",
+        "Rule ID",
+        "Suite",
+        "Severity",
+        "Title",
+        "Review Status",
+        "Officer Name",
+        "Officer Remark",
+        "Reviewed At",
+    ]
+    log_rows: list[list[Any]] = []
+    for f in verified:
+        log_rows.append(
+            [
+                str(f.get("id", "")),
+                str(f.get("rule_id", "")),
+                str(f.get("suite", "")),
+                str(f.get("severity", "")),
+                str(f.get("title", "")),
+                str(f.get("review_status", "PENDING")),
+                str(f.get("officer_name") or ""),
+                str(f.get("officer_remark") or ""),
+                str(f.get("reviewed_at") or ""),
+            ]
+        )
+    _style_table_sheet(ws_log, log_headers, log_rows, sev_col_idx=4)
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    wb.close()
+    return buf.getvalue()
