@@ -1,0 +1,181 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 660" width="1200" height="660" role="img" aria-label="ChainageVerify Three-Tier System Architecture">
+  <defs>
+    <linearGradient id="stageBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#08131F" />
+      <stop offset="100%" stop-color="#16314A" />
+    </linearGradient>
+    <linearGradient id="planeTop" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#E8EFF3" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#5F7F98" stop-opacity="0.10" />
+    </linearGradient>
+    <linearGradient id="planeAccent" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#2E4F6B" stop-opacity="0.92" />
+      <stop offset="100%" stop-color="#155E75" stop-opacity="0.92" />
+    </linearGradient>
+    <pattern id="archGrid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#5F7F98" stroke-width="0.6" stroke-opacity="0.16" />
+    </pattern>
+  </defs>
+
+  <rect width="1200" height="660" rx="20" fill="url(#stageBg)" />
+  <rect width="1200" height="660" rx="20" fill="url(#archGrid)" />
+
+  <!-- Header -->
+  <text x="44" y="48" fill="#FFFFFF" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="24" font-weight="700">System Architecture — Multi-Format Ingestion to Grounded Audit Output</text>
+  <text x="44" y="72" fill="#A9BDC9" font-family="ui-sans-serif, sans-serif" font-size="13.5">Deterministic verification rules coupled with strict coordinate provenance across PDF, XLSX, KMZ, and PPTX artifacts</text>
+
+  <!-- TIER 1: INGEST & PARSING PLANE (Top Left Perspective Module) -->
+  <g transform="translate(44, 108)">
+    <!-- 3D Extruded Depth Edge -->
+    <rect x="8" y="8" width="330" height="480" rx="16" fill="#060E18" stroke="#5F7F98" stroke-opacity="0.25" />
+    <rect x="0" y="0" width="330" height="480" rx="16" fill="url(#planeTop)" stroke="#A9BDC9" stroke-opacity="0.35" stroke-width="1.2" />
+
+    <rect x="18" y="18" width="294" height="36" rx="10" fill="url(#planeAccent)" />
+    <text x="165" y="41" text-anchor="middle" fill="#FFFFFF" font-family="ui-sans-serif, sans-serif" font-size="12.5" font-weight="700">01 · MULTI-FORMAT DPR INGESTION</text>
+
+    <!-- Cards -->
+    <g transform="translate(18, 72)">
+      <rect width="294" height="72" rx="10" fill="#08131F" fill-opacity="0.72" stroke="#5F7F98" stroke-opacity="0.45" />
+      <text x="14" y="25" fill="#FFFFFF" font-family="ui-sans-serif, sans-serif" font-size="13" font-weight="600">Directory Profiler &amp; Tiered Router</text>
+      <text x="14" y="44" fill="#A9BDC9" font-family="ui-monospace, Consolas, monospace" font-size="11">rglob intake · lockfile skip · 5-page CAD sampling</text>
+      <text x="14" y="60" fill="#6EE7B7" font-family="ui-sans-serif, sans-serif" font-size="11">PyMuPDF rasterization + SHA-256 deduplication</text>
+    </g>
+
+    <g transform="translate(18, 158)">
+      <rect width="294" height="76" rx="10" fill="#08131F" fill-opacity="0.72" stroke="#5F7F98" stroke-opacity="0.45" />
+      <text x="14" y="25" fill="#FFFFFF" font-family="ui-sans-serif, sans-serif" font-size="13" font-weight="600">PDF Tables &amp; CAD Engineering Extraction</text>
+      <text x="14" y="44" fill="#A9BDC9" font-family="ui-monospace, Consolas, monospace" font-size="11">pdfplumber · Schedule B/D · 12-page window chunks</text>
+      <text x="14" y="60" fill="#A9BDC9" font-family="ui-sans-serif, sans-serif" font-size="11">Strict section gating for Main Carriageway TCS</text>
+    </g>
+
+    <g transform="translate(18, 248)">
+      <rect width="294" height="76" rx="10" fill="#08131F" fill-opacity="0.72" stroke="#5F7F98" stroke-opacity="0.45" />
+      <text x="14" y="25" fill="#FFFFFF" font-family="ui-sans-serif, sans-serif" font-size="13" font-weight="600">Indian Highway Excel Parser</text>
+      <text x="14" y="44" fill="#A9BDC9" font-family="ui-monospace, Consolas, monospace" font-size="11">openpyxl · lakh/crore normalization · formula strip</text>
+      <text x="14" y="60" fill="#A9BDC9" font-family="ui-sans-serif, sans-serif" font-size="11">Dynamic header rows + Curve/BOQ line ingestion</text>
+    </g>
+
+    <g transform="translate(18, 338)">
+      <rect width="294" height="76" rx="10" fill="#08131F" fill-opacity="0.72" stroke="#5F7F98" stroke-opacity="0.45" />
+      <text x="14" y="25" fill="#FFFFFF" font-family="ui-sans-serif, sans-serif" font-size="13" font-weight="600">KMZ Geodesic &amp; ENU Spatial Engine</text>
+      <text x="14" y="44" fill="#A9BDC9" font-family="ui-monospace, Consolas, monospace" font-size="11">Multi-LineString · WGS84 -> local tangent ENU</text>
+      <text x="14" y="60" fill="#A9BDC9" font-family="ui-sans-serif, sans-serif" font-size="11">Preserves segments without straight-line jumps</text>
+    </g>
+
+    <g transform="translate(18, 428)">
+      <rect width="294" height="36" rx="9" fill="#16314A" stroke="#A9BDC9" stroke-opacity="0.3" />
+      <text x="20" y="22" fill="#E8EFF3" font-family="ui-monospace, Consolas, monospace" font-size="11.5" font-weight="600">Every record -> ProvenanceSpan(page, bbox, sheet)</text>
+    </g>
+  </g>
+
+  <!-- Animated Connector 1 -> 2 -->
+  <g>
+    <path d="M 382 260 L 430 260" stroke="#A9BDC9" stroke-width="2" stroke-dasharray="5 5" opacity="0.75" />
+    <path d="M 382 390 L 430 390" stroke="#A9BDC9" stroke-width="2" stroke-dasharray="5 5" opacity="0.75" />
+    <circle cx="382" cy="260" r="4" fill="#6EE7B7">
+      <animate attributeName="cx" values="382;430" dur="1.4s" repeatCount="indefinite" />
+    </circle>
+    <circle cx="382" cy="390" r="4" fill="#6EE7B7">
+      <animate attributeName="cx" values="382;430" dur="1.4s" begin="0.7s" repeatCount="indefinite" />
+    </circle>
+  </g>
+
+  <!-- TIER 2: NORMALIZED STORE + DETERMINISTIC SUITES (Center) -->
+  <g transform="translate(435, 108)">
+    <rect x="8" y="8" width="330" height="480" rx="16" fill="#060E18" stroke="#5F7F98" stroke-opacity="0.25" />
+    <rect x="0" y="0" width="330" height="480" rx="16" fill="url(#planeTop)" stroke="#A9BDC9" stroke-opacity="0.35" stroke-width="1.2" />
+
+    <rect x="18" y="18" width="294" height="36" rx="10" fill="url(#planeAccent)" />
+    <text x="165" y="41" text-anchor="middle" fill="#FFFFFF" font-family="ui-sans-serif, sans-serif" font-size="12" font-weight="700">02 · RULE ENGINE &amp; PROVENANCE GATE</text>
+
+    <!-- SQLite WAL Store -->
+    <g transform="translate(18, 72)">
+      <rect width="294" height="60" rx="10" fill="#16314A" stroke="#A9BDC9" stroke-opacity="0.4" />
+      <text x="14" y="24" fill="#FFFFFF" font-family="ui-sans-serif, sans-serif" font-size="13" font-weight="700">SQLite WAL Normalized Engineering DB</text>
+      <text x="14" y="44" fill="#E8EFF3" font-family="ui-monospace, Consolas, monospace" font-size="11">18 tables · Piecewise ChainageMapper · SpeedZones</text>
+    </g>
+
+    <!-- Suites A-E Grid -->
+    <g transform="translate(18, 148)">
+      <rect width="294" height="198" rx="12" fill="#08131F" fill-opacity="0.78" stroke="#5F7F98" stroke-opacity="0.5" />
+      <text x="14" y="24" fill="#E8EFF3" font-family="ui-sans-serif, sans-serif" font-size="12.5" font-weight="700">Deterministic Rule Suites (A – E)</text>
+
+      <rect x="12" y="36" width="270" height="26" rx="6" fill="#16314A" />
+      <text x="20" y="53" fill="#FFFFFF" font-family="ui-monospace, Consolas, monospace" font-size="11">A · Chainage Gaps, TCS &amp; Sch-D Conflict</text>
+
+      <rect x="12" y="67" width="270" height="26" rx="6" fill="#16314A" />
+      <text x="20" y="84" fill="#FFFFFF" font-family="ui-monospace, Consolas, monospace" font-size="11">B · Curves (Rmin, e, Ls) w/ 80kmph Zones</text>
+
+      <rect x="12" y="98" width="270" height="26" rx="6" fill="#16314A" />
+      <text x="20" y="115" fill="#FFFFFF" font-family="ui-monospace, Consolas, monospace" font-size="11">C · Structure &amp; Span Inventory Parity</text>
+
+      <rect x="12" y="129" width="270" height="26" rx="6" fill="#16314A" />
+      <text x="20" y="146" fill="#FFFFFF" font-family="ui-monospace, Consolas, monospace" font-size="11">D · MSA Traffic Growth &amp; IRC:37 Crust</text>
+
+      <rect x="12" y="160" width="270" height="26" rx="6" fill="#16314A" />
+      <text x="20" y="177" fill="#FFFFFF" font-family="ui-monospace, Consolas, monospace" font-size="11">E · BOQ Math, Grade &amp; Copy-Paste Audit</text>
+    </g>
+
+    <!-- Gate -->
+    <g transform="translate(18, 360)">
+      <rect width="294" height="104" rx="12" fill="#0D2722" fill-opacity="0.88" stroke="#34D399" stroke-opacity="0.55" />
+      <text x="14" y="25" fill="#6EE7B7" font-family="ui-sans-serif, sans-serif" font-size="13" font-weight="700">Containment &amp; Anti-Contradiction Gate</text>
+      <text x="14" y="46" fill="#E8EFF3" font-family="ui-sans-serif, sans-serif" font-size="11.5">1. Every observation must cite valid source span(s)</text>
+      <text x="14" y="66" fill="#E8EFF3" font-family="ui-sans-serif, sans-serif" font-size="11.5">2. Auto-quarantines self-contradictory statements</text>
+      <text x="14" y="86" fill="#E8EFF3" font-family="ui-sans-serif, sans-serif" font-size="11.5">3. Grounded NHAI draft notes + action matrix</text>
+    </g>
+  </g>
+
+  <!-- Animated Connector 2 -> 3 -->
+  <g>
+    <path d="M 773 260 L 821 260" stroke="#A9BDC9" stroke-width="2" stroke-dasharray="5 5" opacity="0.75" />
+    <path d="M 773 390 L 821 390" stroke="#A9BDC9" stroke-width="2" stroke-dasharray="5 5" opacity="0.75" />
+    <circle cx="773" cy="260" r="4" fill="#6EE7B7">
+      <animate attributeName="cx" values="773;821" dur="1.4s" begin="0.3s" repeatCount="indefinite" />
+    </circle>
+    <circle cx="773" cy="390" r="4" fill="#6EE7B7">
+      <animate attributeName="cx" values="773;821" dur="1.4s" begin="1.0s" repeatCount="indefinite" />
+    </circle>
+  </g>
+
+  <!-- TIER 3: INTERACTIVE 3D WORKBENCH & EXPORTS (Right) -->
+  <g transform="translate(826, 108)">
+    <rect x="8" y="8" width="330" height="480" rx="16" fill="#060E18" stroke="#5F7F98" stroke-opacity="0.25" />
+    <rect x="0" y="0" width="330" height="480" rx="16" fill="url(#planeTop)" stroke="#A9BDC9" stroke-opacity="0.35" stroke-width="1.2" />
+
+    <rect x="18" y="18" width="294" height="36" rx="10" fill="url(#planeAccent)" />
+    <text x="165" y="41" text-anchor="middle" fill="#FFFFFF" font-family="ui-sans-serif, sans-serif" font-size="12.5" font-weight="700">03 · ENGINEER WORKBENCH &amp; EXPORTS</text>
+
+    <g transform="translate(18, 72)">
+      <rect width="294" height="84" rx="10" fill="#08131F" fill-opacity="0.75" stroke="#5F7F98" stroke-opacity="0.45" />
+      <text x="14" y="25" fill="#FFFFFF" font-family="ui-sans-serif, sans-serif" font-size="13" font-weight="600">Scrutiny Workbench &amp; Evidence Drawer</text>
+      <text x="14" y="45" fill="#A9BDC9" font-family="ui-sans-serif, sans-serif" font-size="11.5">Side-by-side PDF crop renders, IRC formulas,</text>
+      <text x="14" y="63" fill="#A9BDC9" font-family="ui-sans-serif, sans-serif" font-size="11.5">officer remarks &amp; Accept / Override workflow</text>
+    </g>
+
+    <g transform="translate(18, 170)">
+      <rect width="294" height="84" rx="10" fill="#08131F" fill-opacity="0.75" stroke="#5F7F98" stroke-opacity="0.45" />
+      <text x="14" y="25" fill="#FFFFFF" font-family="ui-sans-serif, sans-serif" font-size="13" font-weight="600">3D Three.js KMZ Corridor Twins</text>
+      <text x="14" y="45" fill="#A9BDC9" font-family="ui-sans-serif, sans-serif" font-size="11.5">Extruded carriageway ribbons, clustered fault</text>
+      <text x="14" y="63" fill="#A9BDC9" font-family="ui-sans-serif, sans-serif" font-size="11.5">beacons, and 2D WebGL-safe SVG fallback</text>
+    </g>
+
+    <g transform="translate(18, 268)">
+      <rect width="294" height="84" rx="10" fill="#08131F" fill-opacity="0.75" stroke="#5F7F98" stroke-opacity="0.45" />
+      <text x="14" y="25" fill="#FFFFFF" font-family="ui-sans-serif, sans-serif" font-size="13" font-weight="600">Scoped DPR Scrutiny Assistant</text>
+      <text x="14" y="45" fill="#A9BDC9" font-family="ui-sans-serif, sans-serif" font-size="11.5">Grounded Q&amp;A citing verified finding IDs and</text>
+      <text x="14" y="63" fill="#A9BDC9" font-family="ui-sans-serif, sans-serif" font-size="11.5">IRC clauses (stateless store=False queries)</text>
+    </g>
+
+    <g transform="translate(18, 366)">
+      <rect width="294" height="98" rx="12" fill="#16314A" stroke="#A9BDC9" stroke-opacity="0.45" />
+      <text x="14" y="25" fill="#FFFFFF" font-family="ui-sans-serif, sans-serif" font-size="13" font-weight="700">Executive Appraisal Exports &amp; Benchmarks</text>
+      <text x="14" y="46" fill="#E8EFF3" font-family="ui-monospace, Consolas, monospace" font-size="11">PDF Appraisal (ReportLab + Crops)</text>
+      <text x="14" y="64" fill="#E8EFF3" font-family="ui-monospace, Consolas, monospace" font-size="11">Structured Multi-Sheet XLSX Workbook</text>
+      <text x="14" y="82" fill="#6EE7B7" font-family="ui-monospace, Consolas, monospace" font-size="11">Seeded 60-Case Benchmark + JSON/CSV</text>
+    </g>
+  </g>
+
+  <!-- Subtle Deployment Target Footer -->
+  <text x="44" y="630" fill="#A9BDC9" font-family="ui-monospace, Consolas, monospace" font-size="12">Frontend: Next.js 16 + Tailwind v4 + Three.js (Vercel)    |    Backend API: FastAPI + PyMuPDF + SQLite WAL (Docker / Render)</text>
+</svg>
