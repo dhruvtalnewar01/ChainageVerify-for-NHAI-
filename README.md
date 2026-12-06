@@ -69,14 +69,14 @@ Evaluated on a 60-case fault-injection benchmark (50 seeded engineering faults a
 
 | Evaluation Metric | Manual Sample Appraisal | Unstructured Single-Pass Prompt Review\* | **ChainageVerify (Rule Engine + Provenance Gate)** |
 | :--- | :---: | :---: | :---: |
-| **Precision** | High on sampled pages | `16.2%` | **`100.0%`** |
+| **Precision** | High on sampled pages | `15.8%` | **`100.0%`** |
 | **Recall** | Low across multi-file packages | `60.0%` | **`100.0%`** |
-| **F1 Score** | Non-reproducible | `25.5%` | **`100.0%`** |
+| **F1 Score** | Non-reproducible | `25.0%` | **`100.0%`** |
 | **False Positive Rate** | Moderate | `100.0%` | **`0.0%`** |
 | **Citation Grounding Rate** | Manual cross-reference | `0.0%` | **`100.0%`** |
 | **Arithmetic & Chainage Determinism** | Spreadsheets by hand | Unreliable | **Pure Python (Auditable)** |
 
-*\*Unstructured Single-Pass Review metrics measured on the live 12-case stratified baseline subset (Seed 40: 2 faults per suite A–E + 2 clean negative controls); full-package comparison exportable directly from `/benchmarks` as JSON/CSV.*
+*\*Unstructured Single-Pass Review metrics measured on the live 12-case stratified baseline subset (Seed 42: 2 faults per suite A–E + 2 clean negative controls); full-package comparison exportable directly from `/benchmarks` as JSON/CSV.*
 
 ---
 
@@ -134,7 +134,7 @@ All rules live under `backend/rules/` and map directly to IRC/MoRTH clauses defi
 
 ## Prototype Walkthrough
 
-Captured directly from the live **NH-753B Netrang–Sagbara DPR** package (`15` deliverables · `680.69 MB` · `56.233 km` alignment · `40` source-verified scrutiny observations: `10 CRITICAL`, `18 MAJOR`, `3 MINOR`, `9 ADVISORY`, with `4` quarantined):
+Captured directly from the live **NH-753B Netrang–Sagbara DPR** package (`15` deliverables · `680.69 MB` · `56.233 km` alignment · `35` source-verified scrutiny observations: `10 CRITICAL`, `13 MAJOR`, `3 MINOR`, `9 ADVISORY`, with `3` quarantined):
 
 | Workspace & Package Intake (`/`) | Scrutiny Workbench (`/projects/[id]`) |
 | :---: | :---: |
@@ -158,6 +158,8 @@ Captured directly from the live **NH-753B Netrang–Sagbara DPR** package (`15` 
 ## Repository Structure
 
 ```text
+├── vercel.json                  # Unified Vercel Services config (Next.js frontend + FastAPI backend)
+├── .vercelignore                # Excludes caches, docs, and local databases from cloud bundles
 ├── .env.example                 # Backend environment configuration template
 ├── .dockerignore                # Excludes local DBs, secrets, and node_modules from container builds
 ├── render.yaml                  # Render blueprint for persistent FastAPI + SQLite WAL deployment
@@ -166,20 +168,19 @@ Captured directly from the live **NH-753B Netrang–Sagbara DPR** package (`15` 
 │   └── media/                   # Live prototype captures, 3D orbit WebP, and SMIL 3D SVG visuals
 ├── backend/
 │   ├── Dockerfile               # Python 3.12 container build for FastAPI + PyMuPDF + ReportLab
-│   ├── requirements.txt         # Runtime dependencies for container deployments
+│   ├── requirements.txt         # Runtime dependencies for Vercel & container deployments
 │   ├── pyproject.toml           # Poetry/PEP 621 config, ruff, and mypy strict settings
-│   ├── main.py                  # FastAPI entrypoint, SSE streaming, CORS regex, crop serving
-│   ├── config.py                # Pydantic settings (CORS regex, SQLite path, timeouts)
-│   ├── db/                      # Async SQLite WAL connection pool, migrations, schema.sql
+│   ├── main.py                  # FastAPI entrypoint, CORS regex, serverless bootstrap & health probe
+│   ├── config.py                # Pydantic settings (/tmp serverless fallback, OpenAI key & timeouts)
+│   ├── db/                      # Async SQLite connection pool, cold-start auto-init, schema.sql
 │   ├── ingest/                  # Profiler, openpyxl parser, KMZ/ENU engine, PyMuPDF, chainage mapper
-│   ├── llm/                     # Structured Responses client (store=False), SQLite cache, drafter
+│   ├── llm/                     # Structured Responses client (store=False), model fallback, cache
 │   ├── rules/                   # Deterministic Suites A–E + IRC:SP:73-2018 / IRC:SP:84-2019 YAML
 │   ├── routes/                  # REST endpoints (/projects, /audits, /reviews, /chat, /benchmarks)
 │   ├── export/                  # Formatted XLSX scrutiny workbook & ReportLab PDF exporter
 │   ├── eval/                    # Seeded 60-case fault-injection benchmark & baseline evaluator
-│   └── tests/                   # Unit + FastAPI lifecycle integration suite (81 tests)
+│   └── tests/                   # Unit + FastAPI lifecycle integration suite
 └── frontend/
-    ├── vercel.json              # Vercel framework deployment config (Next.js App Router)
     ├── .env.example             # Frontend API proxy/origin configuration template
     ├── next.config.ts           # Conditional /api/v1/* rewrites & security headers
     ├── package.json             # Next.js 16.5, React 19, Three.js, Tailwind v4, daisyUI 5
@@ -238,24 +239,17 @@ Visit `http://localhost:3000` in your browser.
 
 ---
 
-### 2. Deploying to Vercel (Frontend) + Docker / Render (Backend)
+### 2. Deploying All-in-One on Vercel (Single Project via Vercel Services)
 
-ChainageVerify cleanly separates the stateless **Next.js 16 UI** (deployed on **Vercel**) from the **FastAPI + PyMuPDF + SQLite WAL API** (`backend/Dockerfile` + `render.yaml`):
+Root [`vercel.json`](vercel.json) configures **Vercel Services** so both the **Next.js 16 frontend** (`/`) and **FastAPI backend** (`/api/(.*)`) deploy together into a **single Vercel project** sharing one domain:
 
-#### Step A — Deploy the Backend API (`render.yaml` / Docker)
-1. Push this repository to GitHub (or connect it directly in Render / Railway / Fly.io using `backend/Dockerfile`).
-2. Attach a persistent volume at `/app/data` (configured automatically in `render.yaml` at 5 GB) for SQLite storage and cached PDF crops.
-3. Configure environment variables:
-   - `OPENAI_API_KEY`: Your API key for structured schema extraction and scrutiny assistant synthesis.
-   - `CORS_ORIGIN_REGEX`: `^https://([a-z0-9-]+\.)?vercel\.app$` (already set as default in `backend/config.py` and `render.yaml`).
-4. Verify live health at `https://<your-api-host>/api/v1/health`.
+1. Import this repository in **Vercel** keeping **Root Directory** as `./` and **Application Preset** as `Services` (do **not** click "Import single project" on only one subfolder).
+2. Under **Environment Variables**, add:
+   - `OPENAI_API_KEY`: Your OpenAI API key (powers structured schema synthesis and the Scrutiny Assistant).
+   - *(Optional)* Override `OPENAI_MODEL_EXTRACT`, `OPENAI_MODEL_VISION`, or `OPENAI_MODEL_DRAFT` if you want to pin specific OpenAI model snapshots; otherwise automatic fallback handles standard API keys cleanly.
+3. Click **Deploy** — Vercel builds `frontend/` and `backend/` together, routes `/api/(.*)` directly to FastAPI, initializes ephemeral SQLite storage under `/tmp/chainageverify_data`, and serves the entire application on one URL.
 
-#### Step B — Deploy the Frontend on Vercel
-1. Import the repository in **Vercel** and set **Root Directory** to `frontend` (uses `frontend/vercel.json`).
-2. Add **one** of the following environment variables in Vercel Project Settings:
-   - **Recommended (Same-Origin Proxy Rewrite):** Set `BACKEND_API_URL=https://<your-api-host>` — `frontend/next.config.ts` automatically proxies all `/api/v1/*` requests server-side through Vercel without exposing cross-origin headers.
-   - **Direct CORS Mode:** Set `NEXT_PUBLIC_API_BASE_URL=https://<your-api-host>`.
-3. Deploy — both preview (`*.vercel.app`) and production deployments are automatically permitted.
+*(Note: Serverless uploads on Vercel follow standard platform payload limits and `/tmp` storage is ephemeral across cold starts. For multi-hundred-MB local CAD bundles and persistent storage across restarts, run locally or pair Vercel with `render.yaml` / `backend/Dockerfile` using a `/app/data` persistent disk.)*
 
 ---
 
@@ -278,7 +272,7 @@ npx playwright test --reporter=list
 ```
 
 Latest verified test results:
-- **Backend:** `81 passed` (`pytest`), `0 errors` (`mypy --strict` across 46 source files), clean `ruff check`.
+- **Backend:** `87 passed` (`pytest`), `0 errors` (`mypy --strict` across 46 source files), clean `ruff check`.
 - **Frontend:** TypeScript, ESLint, Next.js production build, and `4` Playwright end-to-end flows passing.
 
 ---
