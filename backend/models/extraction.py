@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 ChainageAxisLiteral = Literal["existing", "design", "unspecified"]
 IrcStandardLiteral = Literal["IRC_SP_73_2018", "IRC_SP_84_2019"]
 TerrainClassLiteral = Literal["PLAIN_ROLLING", "MOUNTAINOUS_STEEP", "UNKNOWN"]
+RoadwayElementLiteral = Literal["MCW", "SLIP_SERVICE_ROAD"]
 
 
 class StrictExtractionModel(BaseModel):
@@ -97,6 +98,7 @@ class PavementDesignExtraction(StrictExtractionModel):
     """Structured extraction payload for Pavement Design Report parameters & crust thicknesses."""
 
     pavement_type: str = Field(default_factory=lambda: "UNSPECIFIED")
+    roadway_element: RoadwayElementLiteral = Field(default_factory=lambda: "MCW")
     design_life_years: float | None = None
     design_msa: float | None = None
     cbr_pct: float | None = None
@@ -161,6 +163,7 @@ class TcsPlateDimensionExtraction(StrictExtractionModel):
     paved_shoulder_m: float | None = None
     earthen_shoulder_m: float | None = None
     median_width_m: float | None = None
+    roadway_element: RoadwayElementLiteral = Field(default_factory=lambda: "MCW")
     bc_mm: float | None = None
     dbm_mm: float | None = None
     wmm_mm: float | None = None

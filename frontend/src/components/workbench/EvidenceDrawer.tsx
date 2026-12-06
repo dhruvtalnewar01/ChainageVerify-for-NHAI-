@@ -28,6 +28,7 @@ import {
 } from "@/lib/api";
 import {
   formatChainage,
+  formatReadableText,
   formatSuiteLabel,
   formatTimestamp,
   reviewStatusStyle,
@@ -206,10 +207,11 @@ function EvidenceDrawerPanel({
               </span>
             </div>
             <h3 id="evidence-drawer-title" className="text-prism-sub text-xl font-bold">
-              {activeFinding.title}
+              {formatReadableText(activeFinding.title)}
             </h3>
             <p className="text-sm font-semibold text-[#2E4F6B]">
-              {formatSuiteLabel(activeFinding.suite)} | {activeFinding.irc_clause_ref}
+              {formatSuiteLabel(activeFinding.suite)} |{" "}
+              {formatReadableText(activeFinding.irc_clause_ref)}
             </p>
           </div>
 
@@ -256,7 +258,7 @@ function EvidenceDrawerPanel({
                 Extracted DPR Value
               </p>
               <p className="mt-1.5 text-base font-bold text-[#08131F]">
-                {activeFinding.extracted_value_summary}
+                {formatReadableText(activeFinding.extracted_value_summary)}
               </p>
             </div>
             <div className="liquid-glass-subcard liquid-hover-section rounded-2xl p-4">
@@ -264,7 +266,7 @@ function EvidenceDrawerPanel({
                 Governing IRC / Cross-Document Rule
               </p>
               <p className="mt-1.5 text-base font-bold text-[#08131F]">
-                {activeFinding.expected_rule_summary}
+                {formatReadableText(activeFinding.expected_rule_summary)}
               </p>
             </div>
           </div>
@@ -275,7 +277,7 @@ function EvidenceDrawerPanel({
                 Technical Observation
               </p>
               <p className="mt-1 text-base font-medium text-[#08131F]">
-                {activeFinding.observation_text}
+                {formatReadableText(activeFinding.observation_text)}
               </p>
             </div>
             <div className="border-t border-[#5F7F98]/20 pt-3">
@@ -283,7 +285,7 @@ function EvidenceDrawerPanel({
                 Suggested Compliance Action
               </p>
               <p className="mt-1 text-base font-medium text-[#08131F]">
-                {activeFinding.suggested_action}
+                {formatReadableText(activeFinding.suggested_action)}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 border-t border-[#5F7F98]/20 pt-3">
@@ -535,13 +537,13 @@ function EvidenceDrawerPanel({
                           {provenance.map((span) => (
                             <tr key={span.id} className="liquid-hover-row bg-white/65">
                               <td className="font-bold text-[#08131F]">
-                                {span.file_name || span.file_id}
+                                {formatReadableText(span.file_name || span.file_id)}
                               </td>
                               <td className="tabular-mono whitespace-nowrap text-sm font-semibold text-[#2E4F6B]">
-                                {span.location_ref}
+                                {formatReadableText(span.location_ref)}
                               </td>
                               <td className="tabular-mono text-sm font-medium text-[#08131F]">
-                                {span.raw_text}
+                                {formatReadableText(span.raw_text)}
                               </td>
                             </tr>
                           ))}

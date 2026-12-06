@@ -266,6 +266,7 @@ export interface CorridorPinDTO {
 export interface CorridorResponse {
   has_alignment: boolean;
   geodesic_length_m: number;
+  start_chainage_m?: number;
   points: CorridorPointDTO[];
   segments?: CorridorPointDTO[][];
   tcs_segments: CorridorTcsSegmentDTO[];

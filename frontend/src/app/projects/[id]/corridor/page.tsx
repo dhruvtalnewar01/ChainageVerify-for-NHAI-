@@ -17,6 +17,7 @@ import { fetchProjectCorridor, fetchProjectDetail } from "@/lib/api";
 import {
   formatChainage,
   formatDistanceKm,
+  formatReadableText,
   formatSuiteLabel,
   severityStyle,
 } from "@/lib/format";
@@ -257,6 +258,7 @@ function CorridorInspectorContent() {
               tcsSegments={corridor.tcs_segments}
               anomalyPins={corridor.anomaly_pins}
               geodesicLengthM={corridor.geodesic_length_m}
+              startChainageM={corridor.start_chainage_m ?? 0}
               selectedPinId={selectedPin?.finding_id ?? null}
               onSelectPin={(pin) => setSelectedPin(pin)}
               fallbackReason={fallbackReason}
@@ -268,6 +270,7 @@ function CorridorInspectorContent() {
               tcsSegments={corridor.tcs_segments}
               anomalyPins={corridor.anomaly_pins}
               geodesicLengthM={corridor.geodesic_length_m}
+              startChainageM={corridor.start_chainage_m ?? 0}
               selectedPinId={selectedPin?.finding_id ?? null}
               onSelectPin={(pin) => setSelectedPin(pin)}
             />
@@ -312,10 +315,10 @@ function CorridorInspectorContent() {
                   {selectedPin.rule_id} | {formatSuiteLabel(selectedPin.suite)}
                 </p>
                 <p className="text-base font-bold text-[#08131F]">
-                  {selectedPin.title}
+                  {formatReadableText(selectedPin.title)}
                 </p>
                 <p className="tabular-mono text-sm font-semibold text-[#16314A]">
-                  {selectedPin.irc_clause_ref}
+                  {formatReadableText(selectedPin.irc_clause_ref)}
                 </p>
               </div>
 
@@ -377,11 +380,10 @@ function CorridorInspectorContent() {
                             findingLabel: pin.rule_id,
                           });
                         }}
-                        className={`liquid-hover-btn flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left ${
-                          isSel
-                            ? "border-[#16314A] bg-gradient-to-r from-white/95 to-[#E8EFF3]/92 shadow-[0_6px_16px_-8px_rgba(8,19,31,0.22)]"
-                            : "liquid-glass-card"
-                        }`}
+                        className={`liquid-hover-btn flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left ${isSel
+                          ? "border-[#16314A] bg-gradient-to-r from-white/95 to-[#E8EFF3]/92 shadow-[0_6px_16px_-8px_rgba(8,19,31,0.22)]"
+                          : "liquid-glass-card"
+                          }`}
                       >
                         <div className="min-w-0">
                           <p className="tabular-mono text-sm font-bold text-[#08131F]">

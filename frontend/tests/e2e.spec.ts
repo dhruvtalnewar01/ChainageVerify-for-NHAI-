@@ -84,12 +84,17 @@ async function assertTypographyScale(page: Page, label: string): Promise<void> {
 
 async function capturePng(page: Page, fileName: string, fullPage = true): Promise<void> {
   fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
-  await page.screenshot({
-    path: path.join(SCREENSHOT_DIR, fileName),
-    fullPage,
-    animations: "disabled",
-    timeout: 90_000,
-  });
+  const targetPath = path.join(SCREENSHOT_DIR, fileName);
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    const { data } = await cdp.send("Page.captureScreenshot", {
+      format: "png",
+      captureBeyondViewport: fullPage,
+    });
+    fs.writeFileSync(targetPath, Buffer.from(data, "base64"));
+  } finally {
+    await cdp.detach().catch(() => undefined);
+  }
 }
 
 test.describe.serial("ChainageVerify End-to-End Verification", () => {
@@ -258,7 +263,7 @@ test.describe.serial("ChainageVerify End-to-End Verification", () => {
     await capturePng(page, "04_drawer_excel_desktop.png", false);
 
     // Reload page and verify ACCEPTED disposition persists from SQLite
-    await page.reload({ waitUntil: "networkidle" });
+    await page.reload({ waitUntil: "load" });
     await expect(page.getByTestId("findings-table")).toBeVisible();
     await expect(page.getByTestId("finding-row-BOQ-001").first()).toContainText(
       "ACCEPTED"

@@ -201,3 +201,35 @@ export function formatPct(ratio: number): string {
   const normalized = ratio <= 1 ? ratio * 100 : ratio;
   return `${normalized.toFixed(1)}%`;
 }
+
+const HUMAN_LABEL_MAP: Record<string, string> = {
+  IRC_SP_84_2019: "IRC:SP:84-2019",
+  IRC_SP_73_2018: "IRC:SP:73-2018",
+  PLAIN_ROLLING: "Plain & Rolling",
+  MOUNTAINOUS_STEEP: "Mountainous & Steep",
+  DRAFT_DPR: "Draft DPR",
+  PAVEMENT_DESIGN: "Pavement Design Report",
+  TCS_DRAWING: "TCS Drawing",
+  TCS_SCHEDULE: "TCS Schedule",
+  SCHEDULE_A: "Schedule A",
+  SCHEDULE_B: "Schedule B",
+  SCHEDULE_C: "Schedule C",
+  SCHEDULE_D: "Schedule D",
+  APPRAISAL_PPT: "Appraisal PPT",
+  TRAFFIC_SURVEY: "Traffic Survey",
+  COST_ESTIMATE: "Cost Estimate",
+  CURVE_REPORT: "Curve Report",
+  ALIGNMENT_KMZ: "Alignment KMZ",
+};
+
+const RAW_ENUM_RE = new RegExp(
+  `\\b(${Object.keys(HUMAN_LABEL_MAP).join("|")})\\b`,
+  "g"
+);
+
+export function formatReadableText(text: string | null | undefined): string {
+  if (!text) return "";
+  return text
+    .replace(RAW_ENUM_RE, (tok) => HUMAN_LABEL_MAP[tok] ?? tok)
+    .replace(/[\u2013\u2014]/g, "-");
+}

@@ -61,7 +61,16 @@ async def list_benchmarks(request: Request) -> BenchmarkRunListResponse:
         async with conn.execute("SELECT * FROM eval_runs ORDER BY created_at DESC") as cur:
             rows = await cur.fetchall()
 
-    return BenchmarkRunListResponse(runs=[_row_to_benchmark_summary(r) for r in rows])
+    deduped_rows: list[aiosqlite.Row] = []
+    seen_pairs: set[tuple[str, int]] = set()
+    for r in rows:
+        pair = (str(r["project_id"]), int(r["seed"]))
+        if pair in seen_pairs:
+            continue
+        seen_pairs.add(pair)
+        deduped_rows.append(r)
+
+    return BenchmarkRunListResponse(runs=[_row_to_benchmark_summary(r) for r in deduped_rows])
 
 
 @router.post(

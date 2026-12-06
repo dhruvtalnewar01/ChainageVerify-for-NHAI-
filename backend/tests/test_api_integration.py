@@ -9,13 +9,15 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import openai
 import openpyxl  # type: ignore[import-untyped]
 import pymupdf as fitz
 import pytest
 from pptx import Presentation
 from pptx.util import Inches
 
-from backend.config import Settings
+from backend.config import SERVERLESS_TMP_ROOT, Settings
+from backend.db.database import Database
 from backend.llm.client import LlmClient
 from backend.main import create_app
 
@@ -391,6 +393,23 @@ async def test_full_api_lifecycle_and_error_contracts(tmp_path: Path) -> None:
         assert exp_404.status_code == 404
         assert exp_404.json()["error"]["code"] == "RUN_NOT_FOUND"
 
+        # 13.6 Re-running identical (project_id, seed) deduplicates eval_runs ledger
+        b_run_dup = await client.post(
+            "/api/v1/benchmarks/run",
+            json={"project_id": proj_id, "seed": 42},
+        )
+        assert b_run_dup.status_code == 202
+        b_id_2 = b_run_dup.json()["benchmark_run_id"]
+        assert b_id_2 != b_id
+        b_list_2 = await client.get("/api/v1/benchmarks")
+        seed42_runs = [
+            r
+            for r in b_list_2.json()["runs"]
+            if r["project_id"] == proj_id and r["seed"] == 42
+        ]
+        assert len(seed42_runs) == 1
+        assert seed42_runs[0]["id"] == b_id_2
+
         # 13.6 PathCheck dry-run endpoint (quoted Windows path + missing path)
         chk_ok = await client.post(
             "/api/v1/projects/check-path",
@@ -522,6 +541,7 @@ async def test_full_api_lifecycle_and_error_contracts(tmp_path: Path) -> None:
         nz_cor = await client.get(f"/api/v1/projects/{nz_pid}/corridor")
         assert nz_cor.status_code == 200
         nz_data = nz_cor.json()
+        assert nz_data["start_chainage_m"] == pytest.approx(116670.0)
         assert len(nz_data["anomaly_pins"]) == 1
         # Pin at 126670.0 with base_ch_m=116670.0 projects to midpoint x~10000.0, NOT x=20000.0!
         assert nz_data["anomaly_pins"][0]["x"] == pytest.approx(10000.0, abs=10.0)
@@ -605,3 +625,125 @@ async def test_full_api_lifecycle_and_error_contracts(tmp_path: Path) -> None:
         assert str(dpr_dir) not in chat_body["reply"]
         assert "gpt-6.2-sol" not in chat_body["reply"].lower()
         assert fake_chat_client.responses.calls[0]["store"] is False
+
+
+async def test_vercel_serverless_config_fallback_and_sync_audit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify Vercel Services config, /tmp storage, DB cold init, and OpenAI fallback."""
+    # 1. Quoted API key sanitization & serverless writable /tmp resolution
+    monkeypatch.setenv("VERCEL", "1")
+    serverless_settings = Settings(
+        openai_api_key='  "sk-vercel-test-key"  ',  # type: ignore[arg-type]
+        data_dir=Path("./data"),
+        sqlite_db_path=Path("./data/chainageverify.db"),
+    )
+    assert serverless_settings.openai_key_configured is True
+    assert serverless_settings.openai_api_key.get_secret_value() == "sk-vercel-test-key"
+    assert serverless_settings.is_serverless is True
+    assert serverless_settings.resolve_path(serverless_settings.data_dir) == (
+        SERVERLESS_TMP_ROOT.resolve()
+    )
+    assert serverless_settings.resolve_path(serverless_settings.sqlite_db_path) == (
+        (SERVERLESS_TMP_ROOT / "chainageverify.db").resolve()
+    )
+
+    # 2. Cold DB lazy auto-initialization when connection() runs before initialize()
+    cold_db_path = tmp_path / "cold_start" / "cv.db"
+    cold_db = Database(cold_db_path)
+    async with cold_db.connection() as conn:
+        async with conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='projects'"
+        ) as cur:
+            assert await cur.fetchone() is not None
+
+    # 3. Root vercel.json defines single-project Vercel Services wiring
+    repo_root = Path(__file__).resolve().parent.parent.parent
+    vercel_cfg = json.loads((repo_root / "vercel.json").read_text(encoding="utf-8"))
+    assert "services" in vercel_cfg
+    assert vercel_cfg["services"]["frontend"]["root"] == "frontend/"
+    assert vercel_cfg["services"]["backend"]["root"] == "backend/"
+    assert vercel_cfg["services"]["backend"]["entrypoint"] == "main.py"
+    assert any(
+        r.get("source") == "/api/(.*)" and r.get("destination", {}).get("service") == "backend"
+        for r in vercel_cfg["rewrites"]
+    )
+    assert not (repo_root / "frontend" / "vercel.json").exists()
+
+    # 4. Synchronous audit completion under serverless + OpenAI NotFoundError model fallback
+    dpr_dir = tmp_path / "dpr_srv"
+    _build_sample_dpr_folder(dpr_dir)
+
+    app_settings = Settings(
+        openai_api_key="sk-vercel-test-key",  # type: ignore[arg-type]
+        data_dir=tmp_path / "data_srv",
+        sqlite_db_path=tmp_path / "data_srv" / "chainageverify.db",
+    )
+    app = create_app(app_settings)
+    await app.state.db.initialize()
+
+    attempted_models: list[str] = []
+
+    class _FallbackResponses:
+        async def create(self, **kwargs: Any) -> Any:
+            model_id = str(kwargs["model"])
+            attempted_models.append(model_id)
+            if model_id == "gpt-6.2-sol":
+                req = httpx.Request("POST", "https://api.openai.com/v1/responses")
+                resp: Any = httpx.Response(404, request=req)
+                raise openai.NotFoundError("model_not_found", response=resp, body=None)
+            return type(
+                "_Resp",
+                (),
+                {"output_text": "GEO-001 indicates tight radius against IRC:SP:84-2019."},
+            )()
+
+        async def parse(self, **kwargs: Any) -> Any:
+            raise AssertionError("parse should not run without mocks")
+
+    app.state.chat_openai_client = type(
+        "_FallbackClient", (), {"responses": _FallbackResponses()}
+    )()
+    app.state.llm_client = LlmClient(settings=app_settings, openai_client=None)
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        # Ingest + trigger audit inline on serverless
+        ing = await client.post(
+            "/api/v1/projects/ingest-local",
+            json={"name": "Vercel Services E2E", "directory_path": str(dpr_dir)},
+        )
+        assert ing.status_code == 201
+        pid = ing.json()["project"]["id"]
+
+        trig = await client.post(
+            f"/api/v1/projects/{pid}/audit",
+            json={"force_reextract": False, "enable_cad_tile_sniper": False},
+        )
+        assert trig.status_code == 202
+        assert trig.json()["status"] == "COMPLETED"
+
+        # /api health alias also works
+        api_root = await client.get("/api")
+        assert api_root.status_code == 200
+        assert api_root.json()["openai_key_configured"] is True
+
+        # Chat model fallback succeeds on second candidate model and caches unavailable primary
+        chat_res = await client.post(
+            "/api/v1/chat",
+            json={"message": "Explain GEO-001 briefly", "project_id": pid},
+        )
+        assert chat_res.status_code == 200
+        assert "GEO-001" in chat_res.json()["referenced_rule_ids"]
+        assert len(attempted_models) == 2
+        assert attempted_models[0] == "gpt-6.2-sol"
+        assert attempted_models[1] == "gpt-4.1"
+
+        # Second call under the same API key skips already-known-unavailable gpt-6.2-sol
+        attempted_models.clear()
+        chat_res_2 = await client.post(
+            "/api/v1/chat",
+            json={"message": "Summarize GEO-001", "project_id": pid},
+        )
+        assert chat_res_2.status_code == 200
+        assert attempted_models == ["gpt-4.1"]

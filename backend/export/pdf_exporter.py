@@ -24,18 +24,24 @@ from reportlab.platypus import (  # type: ignore[import-untyped]
 )
 
 from backend.ingest.chainage import format_chainage
-from backend.rules.models import resolve_governing_irc_standard
+from backend.rules.models import (
+    clean_export_text,
+    format_terrain_display,
+    resolve_governing_irc_standard,
+)
 
 MAX_DETAILED_PDF_FINDINGS: int = 35
 
+_SUITE_DISPLAY_LABELS: dict[str, str] = {
+    "CHAINAGE": "Suite A: Chainage",
+    "GEOMETRY": "Suite B: Geometry",
+    "RECONCILIATION": "Suite C: Reconciliation",
+    "PAVEMENT": "Suite D: Pavement",
+    "BOQ": "Suite E: BOQ",
+}
 _IRC_DISPLAY_LABELS: dict[str, str] = {
     "IRC_SP_84_2019": "IRC:SP:84-2019 (4-Lane Highway)",
     "IRC_SP_73_2018": "IRC:SP:73-2018 (2-Lane Paved)",
-}
-_TERRAIN_DISPLAY_LABELS: dict[str, str] = {
-    "PLAIN_ROLLING": "Plain & Rolling",
-    "MOUNTAINOUS_STEEP": "Mountainous & Steep",
-    "UNKNOWN": "Plain & Rolling (Default)",
 }
 
 
@@ -44,7 +50,7 @@ def _format_irc_label(code: str) -> str:
 
 
 def _format_terrain_label(code: str) -> str:
-    return _TERRAIN_DISPLAY_LABELS.get(code, code.replace("_", " & ").title())
+    return format_terrain_display(code)
 
 
 def _parse_prov_ids(raw: Any) -> list[str]:
@@ -66,8 +72,8 @@ def _format_sources(prov_ids: list[str], provenance_by_id: dict[str, dict[str, A
         sp = provenance_by_id.get(pid)
         if sp is None:
             continue
-        fname = sp.get("file_name") or sp.get("file_id") or "source"
-        loc = sp.get("location_ref") or ""
+        fname = clean_export_text(str(sp.get("file_name") or sp.get("file_id") or "source"))
+        loc = clean_export_text(str(sp.get("location_ref") or ""))
         refs.append(f"{fname} ({loc})")
     return "; ".join(refs) if refs else "N/A"
 
@@ -156,7 +162,7 @@ def export_findings_pdf(
     meta_data = [
         [
             "Project Name",
-            str(project.get("name", "")),
+            clean_export_text(str(project.get("name", ""))),
             "Governing IRC",
             _format_irc_label(governing_irc),
         ],
@@ -249,28 +255,37 @@ def export_findings_pdf(
         is_verified = int(f.get("provenance_verified", 0)) == 1
         badge = "" if is_verified else " [QUARANTINED]"
 
+        raw_suite = str(f.get("suite", ""))
+        suite_disp = _SUITE_DISPLAY_LABELS.get(raw_suite, clean_export_text(raw_suite))
+        title_clean = clean_export_text(str(f.get("title", "")))
+        clause_clean = clean_export_text(str(f.get("irc_clause_ref", "")))
+        ext_clean = clean_export_text(str(f.get("extracted_value_summary", "")))
+        rule_clean = clean_export_text(str(f.get("expected_rule_summary", "")))
+        obs_clean = clean_export_text(str(f.get("observation_text", "")))
+        act_clean = clean_export_text(str(f.get("suggested_action", "")))
+
         header_line = (
             f"<b>{idx}. [{escape(str(f.get('severity', '')))}] "
             f"{escape(str(f.get('rule_id', '')))} - "
-            f"{escape(str(f.get('title', '')))}{badge}</b>"
+            f"{escape(title_clean)}{badge}</b>"
         )
         story.append(Paragraph(header_line, body_style))
 
         detail_rows = [
             [
-                Paragraph(f"<b>Suite:</b> {escape(str(f.get('suite', '')))}", small_style),
+                Paragraph(f"<b>Suite:</b> {escape(suite_disp)}", small_style),
                 Paragraph(f"<b>Chainage:</b> {escape(ch_str)}", small_style),
                 Paragraph(
-                    f"<b>Clause:</b> {escape(str(f.get('irc_clause_ref', '')))}", small_style
+                    f"<b>Clause:</b> {escape(clause_clean)}", small_style
                 ),
             ],
             [
                 Paragraph(
-                    f"<b>Extracted:</b> {escape(str(f.get('extracted_value_summary', '')))}",
+                    f"<b>Extracted:</b> {escape(ext_clean)}",
                     small_style,
                 ),
                 Paragraph(
-                    f"<b>Rule:</b> {escape(str(f.get('expected_rule_summary', '')))}", small_style
+                    f"<b>Rule:</b> {escape(rule_clean)}", small_style
                 ),
                 Paragraph(
                     f"<b>Status:</b> {escape(str(f.get('review_status', 'PENDING')))}", small_style
@@ -292,19 +307,21 @@ def export_findings_pdf(
         story.append(Spacer(1, 3))
         story.append(
             Paragraph(
-                f"<b>Observation:</b> {escape(str(f.get('observation_text', '')))}", small_style
+                f"<b>Observation:</b> {escape(obs_clean)}", small_style
             )
         )
         story.append(
             Paragraph(
-                f"<b>Recommended Action:</b> {escape(str(f.get('suggested_action', '')))}",
+                f"<b>Recommended Action:</b> {escape(act_clean)}",
                 small_style,
             )
         )
         story.append(Paragraph(f"<b>Provenance:</b> {escape(src_str)}", small_style))
 
         if f.get("officer_name") or f.get("officer_remark"):
-            officer_str = f"{f.get('officer_name') or 'Officer'}: {f.get('officer_remark') or ''}"
+            officer_str = clean_export_text(
+                f"{f.get('officer_name') or 'Officer'}: {f.get('officer_remark') or ''}"
+            )
             story.append(Paragraph(f"<b>Officer Remark:</b> {escape(officer_str)}", small_style))
 
         for crop_path in crops_map.get(fid, [])[:2]:
@@ -338,10 +355,14 @@ def export_findings_pdf(
             ch_str = format_chainage(float(ch_m)) if ch_m is not None else "Project-wide"
             prov_ids = _parse_prov_ids(f.get("provenance_ids_json"))
             src_str = _format_sources(prov_ids, provenance_by_id)
+            raw_suite = str(f.get("suite", ""))
+            suite_disp = _SUITE_DISPLAY_LABELS.get(raw_suite, clean_export_text(raw_suite))
+            ext_clean = clean_export_text(str(f.get("extracted_value_summary", "")))
+            rule_clean = clean_export_text(str(f.get("expected_rule_summary", "")))
             title_and_diff = (
-                f"<b>{escape(str(f.get('title', '')))}</b><br/>"
-                f"Extracted: {escape(str(f.get('extracted_value_summary', '')))}<br/>"
-                f"Rule: {escape(str(f.get('expected_rule_summary', '')))}"
+                f"<b>{escape(clean_export_text(str(f.get('title', ''))))}</b><br/>"
+                f"Extracted: {escape(ext_clean)}<br/>"
+                f"Rule: {escape(rule_clean)}"
             )
             summary_rows.append(
                 [
@@ -353,7 +374,7 @@ def export_findings_pdf(
                         ),
                         small_style,
                     ),
-                    Paragraph(escape(str(f.get("suite", ""))), small_style),
+                    Paragraph(escape(suite_disp), small_style),
                     Paragraph(escape(ch_str), small_style),
                     Paragraph(title_and_diff, small_style),
                     Paragraph(escape(src_str[:110]), small_style),

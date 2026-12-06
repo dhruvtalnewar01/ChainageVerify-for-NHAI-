@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import logging
 import random
 from dataclasses import dataclass
@@ -14,7 +15,11 @@ from openai import (
     APIConnectionError,
     APITimeoutError,
     AsyncOpenAI,
+    AuthenticationError,
+    BadRequestError,
     InternalServerError,
+    NotFoundError,
+    PermissionDeniedError,
     RateLimitError,
 )
 from openai.types.responses import (
@@ -37,8 +42,69 @@ _MODEL_PRICING_PER_1M: dict[str, tuple[float, float]] = {
     "gpt-6-luna": (0.40, 1.60),
     "gpt-6.1-terra": (1.50, 6.00),
     "gpt-6.2-sol": (2.00, 8.00),
+    "gpt-4.1": (2.00, 8.00),
+    "gpt-4o": (2.50, 10.00),
+    "gpt-4o-mini": (0.15, 0.60),
 }
 _DEFAULT_PRICING: tuple[float, float] = (1.50, 6.00)
+_FALLBACK_MODELS: tuple[str, ...] = ("gpt-4.1", "gpt-4o", "gpt-4o-mini")
+_UNAVAILABLE_MODELS_BY_SCOPE: dict[tuple[str, str], set[str]] = {}
+
+
+def _model_scope_key(settings: Settings | None) -> tuple[str, str] | None:
+    if settings is None:
+        return None
+    raw_key = settings.openai_api_key.get_secret_value().strip()
+    if not raw_key:
+        return None
+    key_hash = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()[:16]
+    return (key_hash, (settings.openai_base_url or "").strip())
+
+
+def mark_model_unavailable(model: str, settings: Settings | None = None) -> None:
+    """Remember an unavailable model ID for this API key/gateway so subsequent calls skip it."""
+    scope = _model_scope_key(settings)
+    if scope is None:
+        return
+    _UNAVAILABLE_MODELS_BY_SCOPE.setdefault(scope, set()).add(model.strip())
+
+
+def build_async_openai_client(settings: Settings) -> AsyncOpenAI:
+    """Create a configured ``AsyncOpenAI`` instance honoring optional gateway base URL."""
+    kwargs: dict[str, Any] = {
+        "api_key": settings.openai_api_key.get_secret_value().strip(),
+        "timeout": max(5.0, float(settings.openai_timeout_seconds)),
+        "max_retries": 0,
+    }
+    if settings.openai_base_url:
+        kwargs["base_url"] = settings.openai_base_url
+    return AsyncOpenAI(**kwargs)
+
+
+def candidate_models_for(primary_model: str, settings: Settings | None = None) -> list[str]:
+    """Return ordered model candidates (configured primary first, then public fallbacks)."""
+    ordered: list[str] = []
+    for m in (primary_model.strip(), *_FALLBACK_MODELS):
+        if m and m not in ordered:
+            ordered.append(m)
+    scope = _model_scope_key(settings)
+    if scope is not None:
+        skip = _UNAVAILABLE_MODELS_BY_SCOPE.get(scope)
+        if skip:
+            filtered = [m for m in ordered if m not in skip]
+            if filtered:
+                return filtered
+    return ordered
+
+
+def is_model_access_error(exc: Exception) -> bool:
+    """Return True when OpenAI rejected a model ID (unavailable / not found on this key)."""
+    if isinstance(exc, (NotFoundError, PermissionDeniedError)):
+        return True
+    if isinstance(exc, BadRequestError):
+        msg = str(exc).lower()
+        return any(tok in msg for tok in ("model_not_found", "does not exist", "invalid model"))
+    return False
 
 
 class LlmUnavailableError(RuntimeError):
@@ -90,9 +156,7 @@ class LlmClient:
         if openai_client is not None:
             self._client: Any | None = openai_client
         elif self.settings.openai_key_configured:
-            self._client = AsyncOpenAI(
-                api_key=self.settings.openai_api_key.get_secret_value().strip()
-            )
+            self._client = build_async_openai_client(self.settings)
         else:
             self._client = None
 
@@ -213,69 +277,90 @@ class LlmClient:
             return None
 
         last_exc: Exception | None = None
-        for attempt in range(self._max_retries):
-            try:
-                async with self._semaphore:
-                    response = await self._client.responses.parse(
-                        model=model,
-                        instructions=instructions,
-                        input=input_payload,
-                        text_format=text_format,
-                        store=False,
+        for active_model in candidate_models_for(model, self.settings):
+            model_unavailable = False
+            for attempt in range(self._max_retries):
+                try:
+                    async with self._semaphore:
+                        response = await self._client.responses.parse(
+                            model=active_model,
+                            instructions=instructions,
+                            input=input_payload,
+                            text_format=text_format,
+                            store=False,
+                        )
+                    parsed_obj: SchemaT | None = getattr(response, "output_parsed", None)
+                    if parsed_obj is None:
+                        return None
+
+                    usage = getattr(response, "usage", None)
+                    tokens_in = int(getattr(usage, "input_tokens", 0) or 0)
+                    tokens_out = int(getattr(usage, "output_tokens", 0) or 0)
+                    self.tracker.record_usage(
+                        model=active_model,
+                        tokens_in=tokens_in,
+                        tokens_out=tokens_out,
+                        from_cache=False,
                     )
-                parsed_obj: SchemaT | None = getattr(response, "output_parsed", None)
-                if parsed_obj is None:
+
+                    if conn is not None:
+                        async with self._cache_lock:
+                            await upsert_cached_response(
+                                conn=conn,
+                                cache_key=cache_key,
+                                model=active_model,
+                                response_json=parsed_obj.model_dump_json(),
+                                tokens_in=tokens_in,
+                                tokens_out=tokens_out,
+                            )
+                    return parsed_obj
+
+                except AuthenticationError:
+                    logger.warning(
+                        "OpenAI authentication failed on model=%s; verify OPENAI_API_KEY",
+                        active_model,
+                    )
+                    return None
+                except (
+                    RateLimitError,
+                    APITimeoutError,
+                    APIConnectionError,
+                    InternalServerError,
+                ) as exc:
+                    last_exc = exc
+                    if attempt + 1 >= self._max_retries:
+                        break
+                    delay = (self._base_backoff_s * (2**attempt)) + random.uniform(0.0, 0.35)
+                    logger.warning(
+                        "OpenAI transient error (%s) on model=%s attempt=%d/%d; retrying in %.2fs",
+                        type(exc).__name__,
+                        active_model,
+                        attempt + 1,
+                        self._max_retries,
+                        delay,
+                    )
+                    await asyncio.sleep(delay)
+                except Exception as exc:
+                    if is_model_access_error(exc):
+                        last_exc = exc
+                        model_unavailable = True
+                        mark_model_unavailable(active_model, self.settings)
+                        logger.info(
+                            "OpenAI model=%s unavailable on active key; trying fallback",
+                            active_model,
+                        )
+                        break
+                    logger.warning(
+                        "OpenAI Responses API call failed for model=%s schema=%s (%s); "
+                        "using fallback",
+                        active_model,
+                        text_format.__name__,
+                        type(exc).__name__,
+                    )
                     return None
 
-                usage = getattr(response, "usage", None)
-                tokens_in = int(getattr(usage, "input_tokens", 0) or 0)
-                tokens_out = int(getattr(usage, "output_tokens", 0) or 0)
-                self.tracker.record_usage(
-                    model=model,
-                    tokens_in=tokens_in,
-                    tokens_out=tokens_out,
-                    from_cache=False,
-                )
-
-                if conn is not None:
-                    async with self._cache_lock:
-                        await upsert_cached_response(
-                            conn=conn,
-                            cache_key=cache_key,
-                            model=model,
-                            response_json=parsed_obj.model_dump_json(),
-                            tokens_in=tokens_in,
-                            tokens_out=tokens_out,
-                        )
-                return parsed_obj
-
-            except (
-                RateLimitError,
-                APITimeoutError,
-                APIConnectionError,
-                InternalServerError,
-            ) as exc:
-                last_exc = exc
-                if attempt + 1 >= self._max_retries:
-                    break
-                delay = (self._base_backoff_s * (2**attempt)) + random.uniform(0.0, 0.35)
-                logger.warning(
-                    "OpenAI transient error (%s) on model=%s attempt=%d/%d; retrying in %.2fs",
-                    type(exc).__name__,
-                    model,
-                    attempt + 1,
-                    self._max_retries,
-                    delay,
-                )
-                await asyncio.sleep(delay)
-            except Exception as exc:
-                logger.warning(
-                    "OpenAI Responses API call failed for model=%s schema=%s (%s); using fallback",
-                    model,
-                    text_format.__name__,
-                    type(exc).__name__,
-                )
-                return None
+            if not model_unavailable:
+                break
 
         if last_exc is not None:
             logger.warning(

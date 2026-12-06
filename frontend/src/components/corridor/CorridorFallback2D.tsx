@@ -13,6 +13,7 @@ interface CorridorFallback2DProps {
   tcsSegments: CorridorTcsSegmentDTO[];
   anomalyPins: CorridorPinDTO[];
   geodesicLengthM: number;
+  startChainageM?: number;
   selectedPinId: string | null;
   onSelectPin: (pin: CorridorPinDTO) => void;
   fallbackReason?: string;
@@ -33,6 +34,7 @@ export function CorridorFallback2D({
   tcsSegments,
   anomalyPins,
   geodesicLengthM,
+  startChainageM = 0,
   selectedPinId,
   onSelectPin,
   fallbackReason,
@@ -224,7 +226,7 @@ export function CorridorFallback2D({
             fontSize="14"
             fontWeight="700"
           >
-            Km 0+000
+            {formatChainage(startChainageM)}
           </text>
 
           <circle cx={endPlan.sx} cy={endPlan.sy} r={6} fill="#991B1B" />
@@ -235,7 +237,7 @@ export function CorridorFallback2D({
             fontSize="14"
             fontWeight="700"
           >
-            {formatChainage(geodesicLengthM)}
+            {formatChainage(startChainageM + geodesicLengthM)}
           </text>
 
           {/* Plan Anomaly Pins */}

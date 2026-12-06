@@ -122,7 +122,34 @@ async def export_scrutiny_report(
         ) as cur:
             prov_rows = await cur.fetchall()
 
+        async with conn.execute(
+            """
+            SELECT COALESCE(SUM(api_tokens_in), 0) AS tot_in,
+                   COALESCE(SUM(api_tokens_out), 0) AS tot_out,
+                   COALESCE(SUM(estimated_cost_usd), 0.0) AS tot_cost
+            FROM audit_runs
+            WHERE project_id = ? AND status = 'COMPLETED'
+            """,
+            (project_id,),
+        ) as cur:
+            tot_row = await cur.fetchone()
+
     provenance_by_id: dict[str, dict[str, Any]] = {str(r["id"]): dict(r) for r in prov_rows}
+
+    inc_cost = float(audit_dict.get("estimated_cost_usd", 0.0))
+    total_pkg_cost = (
+        max(inc_cost, float(tot_row["tot_cost"])) if tot_row is not None else inc_cost
+    )
+    inc_in = int(audit_dict.get("api_tokens_in", 0))
+    inc_out = int(audit_dict.get("api_tokens_out", 0))
+    total_pkg_tokens = (
+        (
+            max(inc_in, int(tot_row["tot_in"])),
+            max(inc_out, int(tot_row["tot_out"])),
+        )
+        if tot_row is not None
+        else (inc_in, inc_out)
+    )
 
     safe_project_slug = re.sub(r"[^A-Za-z0-9._-]", "_", project_id) or "project"
 
@@ -133,6 +160,8 @@ async def export_scrutiny_report(
             findings=finding_rows,
             provenance_by_id=provenance_by_id,
             include_unverified=include_unverified,
+            total_package_cost_usd=total_pkg_cost,
+            total_package_tokens=total_pkg_tokens,
         )
         return Response(
             content=xlsx_bytes,
@@ -170,6 +199,8 @@ async def export_scrutiny_report(
             if str(sp.get("file_ext", "")).lower() == ".pdf" and sp.get("page_num") is not None:
                 file_tag = str(sp["file_id"])
                 pg_num = int(sp["page_num"])
+                if pg_num < 1:
+                    continue
                 cache_key = (file_tag, pg_num)
                 if cache_key not in rendered_crop_cache:
                     abs_pdf = (source_dir / str(sp["rel_path"])).resolve()

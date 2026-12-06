@@ -75,6 +75,14 @@ export function resolveArtifactUrl(path: string): string {
 }
 
 async function parseErrorResponse(response: Response): Promise<ApiClientError> {
+  if (response.status === 413) {
+    return new ApiClientError(
+      413,
+      "FILE_TOO_LARGE",
+      "Upload payload exceeded the cloud request size limit. Remove heavy Tier-4 CAD drawings (>4 MB) or run ChainageVerify locally for large DPR bundles.",
+      {}
+    );
+  }
   const fallbackMessage =
     response.statusText || `Request failed with HTTP ${response.status}`;
   try {
@@ -114,10 +122,13 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   } catch (err) {
     const reason =
       err instanceof Error ? err.message : "Network connection failed";
+    const targetLabel =
+      API_BASE_URL ||
+      (typeof window !== "undefined" ? window.location.origin : "same-origin API");
     throw new ApiClientError(
       0,
       "NETWORK_UNREACHABLE",
-      `Unable to reach verification server (${API_BASE_URL}): ${reason}`
+      `Unable to reach verification server (${targetLabel}): ${reason}`
     );
   }
 

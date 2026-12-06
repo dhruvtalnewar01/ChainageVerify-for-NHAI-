@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -149,6 +150,7 @@ class PavementDesignRecord:
     pqc_mm: float | None
     dlc_mm: float | None
     provenance_id: str
+    roadway_element: str = "MCW"
 
 
 @dataclass(frozen=True, slots=True)
@@ -242,3 +244,57 @@ def resolve_governing_irc_standard(
     if detected_irc_standard in ("IRC_SP_73_2018", "IRC_SP_84_2019"):
         return detected_irc_standard  # type: ignore[return-value]
     return "IRC_SP_84_2019"
+
+
+_HUMAN_LABEL_MAP: dict[str, str] = {
+    "IRC_SP_84_2019": "IRC:SP:84-2019",
+    "IRC_SP_73_2018": "IRC:SP:73-2018",
+    "PLAIN_ROLLING": "Plain & Rolling",
+    "MOUNTAINOUS_STEEP": "Mountainous & Steep",
+    "DRAFT_DPR": "Draft DPR",
+    "PAVEMENT_DESIGN": "Pavement Design Report",
+    "TCS_DRAWING": "TCS Drawing",
+    "TCS_SCHEDULE": "TCS Schedule",
+    "SCHEDULE_A": "Schedule A",
+    "SCHEDULE_B": "Schedule B",
+    "SCHEDULE_C": "Schedule C",
+    "SCHEDULE_D": "Schedule D",
+    "APPRAISAL_PPT": "Appraisal PPT",
+    "TRAFFIC_SURVEY": "Traffic Survey",
+    "COST_ESTIMATE": "Cost Estimate",
+    "CURVE_REPORT": "Curve Report",
+    "ALIGNMENT_KMZ": "Alignment KMZ",
+    "CONTRACT_SCHEDULES": "Contract Schedules",
+}
+_RAW_ENUM_TOKEN_RE = re.compile(
+    r"\b(" + "|".join(re.escape(k) for k in _HUMAN_LABEL_MAP) + r")\b"
+)
+
+
+def format_doc_role(role: str) -> str:
+    """Convert raw document role or enum token into a human-readable engineering label."""
+    key = role.strip()
+    if key in _HUMAN_LABEL_MAP:
+        return _HUMAN_LABEL_MAP[key]
+    return key.replace("_", " ").title()
+
+
+def format_irc_short(code: str) -> str:
+    """Return short human-readable IRC standard code (e.g. ``IRC:SP:84-2019``)."""
+    return _HUMAN_LABEL_MAP.get(code.strip(), code)
+
+
+def format_terrain_display(code: str) -> str:
+    """Return clean terrain label (e.g. ``Plain & Rolling``)."""
+    key = code.strip()
+    if key == "UNKNOWN":
+        return "Plain & Rolling (Default)"
+    return _HUMAN_LABEL_MAP.get(key, key.replace("_", " & ").title())
+
+
+def clean_export_text(text: str) -> str:
+    """Normalize raw enum identifiers and strip stray en/em dashes from scrutiny prose."""
+    if not text:
+        return ""
+    normalized = _RAW_ENUM_TOKEN_RE.sub(lambda m: _HUMAN_LABEL_MAP[m.group(1)], text)
+    return normalized.replace("\u2013", "-").replace("\u2014", "-")

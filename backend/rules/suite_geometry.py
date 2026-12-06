@@ -12,6 +12,8 @@ from backend.rules.models import (
     SeverityLiteral,
     SpeedDeviationZoneRecord,
     VerificationBundle,
+    format_irc_short,
+    format_terrain_display,
     load_irc_catalog,
 )
 
@@ -180,13 +182,15 @@ def run_geometry_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate
                         extracted_value_summary=f"Design speed={curve.design_speed_kmph:.0f} kmph",
                         expected_rule_summary=(
                             f"Minimum design speed >= {min_terrain_speed:.0f} kmph "
-                            f"(ruling {ruling_speed:.0f} kmph) for {bundle.terrain_class}"
+                            f"(ruling {ruling_speed:.0f} kmph) for "
+                            f"{format_terrain_display(bundle.terrain_class)}"
                         ),
                         irc_clause_ref=speed_clause,
                         default_observation_text=(
                             f"Curve {label} adopts design speed {curve.design_speed_kmph:.0f} "
-                            f"kmph, falling below the {bundle.irc_standard} minimum of "
-                            f"{min_terrain_speed:.0f} kmph for {bundle.terrain_class} terrain."
+                            f"kmph, falling below the {format_irc_short(bundle.irc_standard)} "
+                            f"minimum of {min_terrain_speed:.0f} kmph for "
+                            f"{format_terrain_display(bundle.terrain_class)} terrain."
                         ),
                         default_suggested_action=(
                             "Realign horizontal geometry to restore compliant design speed "
@@ -241,7 +245,8 @@ def run_geometry_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate
                         irc_clause_ref=r_clause,
                         default_observation_text=(
                             f"Horizontal curve {label} specifies radius {curve.radius_m:.1f} m "
-                            f"at {eff_speed:.0f} kmph, violating the {bundle.irc_standard} "
+                            f"at {eff_speed:.0f} kmph, violating the "
+                            f"{format_irc_short(bundle.irc_standard)} "
                             f"absolute minimum radius of {abs_r:.0f} m."
                         ),
                         default_suggested_action=(
@@ -296,7 +301,8 @@ def run_geometry_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate
                         irc_clause_ref=e_clause,
                         default_observation_text=(
                             f"Curve {label} uses superelevation {curve.superelevation_pct:.2f}%, "
-                            f"exceeding the {bundle.irc_standard} ceiling of {max_e_pct:.1f}%."
+                            f"exceeding the {format_irc_short(bundle.irc_standard)} ceiling of "
+                            f"{max_e_pct:.1f}%."
                         ),
                         default_suggested_action=(
                             f"Cap superelevation at {max_e_pct:.1f}% (or 5.0% in built-up zones) "

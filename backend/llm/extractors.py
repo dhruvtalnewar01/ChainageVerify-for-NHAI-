@@ -647,6 +647,105 @@ def _extract_crust_layers_from_text(flat: str) -> dict[str, float | None]:
     }
 
 
+def _match_pavement_table_caption(page_text: str, table: list[list[str]]) -> str:
+    """Find the nearest preceding ``Table X-Y`` / clause caption in ``page_text`` for ``table``."""
+    lines = [re.sub(r"\s+", " ", ln).strip() for ln in (page_text or "").splitlines() if ln.strip()]
+    if not lines:
+        return ""
+
+    # Gather distinctive numeric cells from data rows (last rows first) + specific header tokens
+    data_cells: list[str] = []
+    for row in reversed(table[1:]):
+        for c in row:
+            tok = re.sub(r"\s+", " ", (c or "")).strip()
+            if tok and re.search(r"\d", tok) and tok not in {"1.", "1", "2.", "2", "10.00%"}:
+                if tok not in data_cells:
+                    data_cells.append(tok)
+    hdr_cells = [
+        re.sub(r"\s+", " ", c).strip()
+        for row in table[:4]
+        for c in row
+        if c and re.search(r"\b(?:PQC|DLC|DBM|WMM|CVPD|Reinforced)\b", c, re.I)
+    ]
+    probe_tokens = (data_cells[:3] + hdr_cells[:2]) or [
+        re.sub(r"\s+", " ", c).strip()
+        for row in table[:4]
+        for c in row
+        if c and len(c.strip()) >= 3
+    ][:4]
+
+    hit_idx: int | None = None
+    for idx, ln in enumerate(lines):
+        if any(re.search(rf"\b{re.escape(tok)}\b", ln, re.I) for tok in probe_tokens):
+            hit_idx = idx
+            break
+    if hit_idx is None:
+        return ""
+
+    heading_re = re.compile(
+        r"^(?:Table\s*\d+[\-\.]\d+|\d+\.\d+(?:\.\d+)?)\b",
+        re.I,
+    )
+    fallback_re = re.compile(
+        r"\b(?:Table\s*\d+[\-\.]\d+|5\.3\.\d|Main\s+Carriageway|"
+        r"Service\s+Road|Slip\s+Road|Toll\s+Plaza)\b",
+        re.I,
+    )
+    for back in range(hit_idx - 1, max(-1, hit_idx - 18), -1):
+        cand = lines[back]
+        if heading_re.search(cand):
+            return cand
+    for back in range(hit_idx - 1, max(-1, hit_idx - 10), -1):
+        cand = lines[back]
+        if fallback_re.search(cand):
+            return cand
+    return ""
+
+
+def _infer_pavement_roadway_element(
+    text: str,
+    pqc_mm: float | None = None,
+    *,
+    is_flexible: bool = False,
+) -> Literal["MCW", "SLIP_SERVICE_ROAD"]:
+    """Classify pavement crust record as Main Carriageway (``MCW``) or ``SLIP_SERVICE_ROAD``."""
+    low = (text or "").lower()
+    if re.search(r"composition\s+for\s+service\s+road|\b5\.3\.4\b", low):
+        return "SLIP_SERVICE_ROAD"
+    if not is_flexible and re.search(r"table\s*9[\-\.]\s*4\b", low):
+        return "SLIP_SERVICE_ROAD"
+    if is_flexible and re.search(r"table\s*9[\-\.]\s*3\b", low) and "table 9-1" not in low:
+        return "SLIP_SERVICE_ROAD"
+
+    has_mcw = bool(re.search(r"\b(?:main\s+carriageway|mcw|tcs[\-\s]*13)\b", low))
+    has_service = bool(re.search(r"\b(?:service\s+roads?|cross[\s\-]*roads?)\b", low))
+    has_slip = bool(re.search(r"\bslip\s+roads?\b", low))
+
+    if is_flexible:
+        if has_service and not has_mcw and not has_slip:
+            return "SLIP_SERVICE_ROAD"
+        return "MCW"
+
+    if (has_service or has_slip) and not has_mcw:
+        return "SLIP_SERVICE_ROAD"
+    if (has_service or has_slip) and pqc_mm is not None and 200.0 <= pqc_mm <= 255.0:
+        return "SLIP_SERVICE_ROAD"
+    return "MCW"
+
+
+def _is_soil_cbr_lab_page(text: str) -> bool:
+    """Return True when page is an existing OGL soil lab test table (not pavement crust)."""
+    low = (text or "").lower()
+    return (
+        ("existing soil test results" in low or "sample id" in low)
+        and "fsi" in low
+        and "mdd" in low
+        and "omc" in low
+        and "table 9-" not in low
+        and "crust composition" not in low
+    )
+
+
 def _is_service_road_pavement_page(text: str) -> bool:
     low = text.lower()
     if re.search(r"for\s+(?:the\s+)?service\s+road", low) and "main carriageway" not in low:
@@ -657,18 +756,21 @@ def _is_service_road_pavement_page(text: str) -> bool:
 
 
 def extract_pavement_designs_deterministic(page: PdfPageContent) -> list[PavementDesignExtraction]:
-    """Extract one or more PavementDesignExtraction rows (splitting Flexible vs Rigid tables)."""
+    """Extract PavementDesignExtraction rows separated by type (Flexible/Rigid) & element."""
     raw_page_text = page.text or ""
-    if _is_service_road_pavement_page(raw_page_text):
-        return []
+    page_elem_default: Literal["MCW", "SLIP_SERVICE_ROAD"] = (
+        "SLIP_SERVICE_ROAD" if _is_service_road_pavement_page(raw_page_text) else "MCW"
+    )
 
     chunks = [raw_page_text]
     for table in page.tables:
         for row in table:
-            chunks.append(" | ".join(row))
+            chunks.append(" | ".join(c for c in row if c))
     flat = re.sub(r"\s+", " ", "\n".join(chunks))
 
     if not re.search(r"\b(?:pavement|crust|msa|cbr|dbm|wmm|gsb|pqc|dlc|bc)\b", flat, re.I):
+        return []
+    if _is_soil_cbr_lab_page(raw_page_text) and not page.tables:
         return []
 
     design_life = _extract_metric_value(
@@ -699,18 +801,41 @@ def extract_pavement_designs_deterministic(page: PdfPageContent) -> list[Pavemen
         t_vals, t_type = _extract_pavement_from_single_table(table)
         if t_type is None:
             continue
-        # Skip Toll Plaza Weigh-Bridge sub-table (PQC 230mm) or pure Service Road table
-        t_flat = " ".join(" ".join(r) for r in table).lower()
-        if "toll plaza" in t_flat or (t_vals["pqc_mm"] == 230.0 and "toll" in flat.lower()):
+        t_flat = " ".join(" ".join(c for c in r if c) for r in table).lower()
+        caption = _match_pavement_table_caption(raw_page_text, table)
+        ctx = f"{caption} {t_flat}".lower()
+        # Skip Toll Plaza Weigh-Bridge or partial cross-page Toll Plaza GSB-only sub-tables
+        if "toll plaza" in ctx or "5.3.3" in ctx or (
+            t_vals["pqc_mm"] == 230.0 and "toll" in flat.lower() and "slip" not in flat.lower()
+        ):
             continue
+        if (
+            t_vals["bc_mm"] is None
+            and t_vals["dbm_mm"] is None
+            and t_vals["wmm_mm"] is None
+            and t_vals["pqc_mm"] is None
+            and t_vals["dlc_mm"] is None
+        ):
+            continue
+
+        row_elem = _infer_pavement_roadway_element(
+            f"{caption} {t_flat}",
+            pqc_mm=t_vals["pqc_mm"],
+            is_flexible=(t_type == "FLEXIBLE"),
+        )
+        if page_elem_default == "SLIP_SERVICE_ROAD" and "main carriageway" not in ctx:
+            row_elem = "SLIP_SERVICE_ROAD"
+
         t_raw = " ; ".join(
             " | ".join(c.strip() for c in r if c and c.strip())
             for r in table
             if any(c and c.strip() for c in r)
         )
+        full_t_raw = f"{caption} | {t_raw}" if caption else (t_raw or flat)
         results.append(
             PavementDesignExtraction(
                 pavement_type=t_type,
+                roadway_element=row_elem,
                 design_life_years=design_life,
                 design_msa=t_vals["design_msa"] if t_vals["design_msa"] is not None else design_msa,
                 cbr_pct=t_vals["cbr_pct"] if t_vals["cbr_pct"] is not None else cbr_pct,
@@ -721,21 +846,99 @@ def extract_pavement_designs_deterministic(page: PdfPageContent) -> list[Pavemen
                 pqc_mm=t_vals["pqc_mm"],
                 dlc_mm=t_vals["dlc_mm"],
                 source_location=f"Page {page.page_num}",
-                raw_text=sanitize_pdf_text((t_raw or flat)[:500]),
+                raw_text=sanitize_pdf_text(full_t_raw[:500]),
             )
         )
 
     if results:
         return results
 
-    # Text fallback (handles CAD cross-section plates like '40 mm BC', '50 mm DBM', etc.)
+    # Text fallback (handles CAD cross-section plates like TCS-1, TCS-7(B), TCS-13(A)/(B))
     txt_layers = _extract_crust_layers_from_text(flat)
-    pavement_type = "UNSPECIFIED"
-    has_rigid = txt_layers["pqc_mm"] is not None or txt_layers["dlc_mm"] is not None
+    pqc_matches = [
+        float(m_val)
+        for m in re.finditer(
+            r"\b(\d+(?:\.\d+)?)\s*mm\s+(?:thick\s+)?(?:\bpqc\b|pavement\s*quality\s*concrete)\b"
+            r"|(?:\bpqc\b|pavement\s*quality\s*concrete)\s*[:=\-]\s*(\d+(?:\.\d+)?)\s*mm\b",
+            flat,
+            re.I,
+        )
+        for m_val in (m.group(1) or m.group(2),)
+        if m_val and parse_indian_number(m_val) is not None
+    ]
+    unique_pqcs: list[float] = []
+    for pv in pqc_matches:
+        if pv not in unique_pqcs:
+            unique_pqcs.append(pv)
+
     has_flex = txt_layers["dbm_mm"] is not None or txt_layers["bc_mm"] is not None
-    if has_rigid and not has_flex:
-        pavement_type = "RIGID"
-    elif has_flex or re.search(r"\bflexible\b", flat, re.I):
+    has_rigid = bool(unique_pqcs) or txt_layers["dlc_mm"] is not None
+    emitted: list[PavementDesignExtraction] = []
+
+    if has_flex:
+        flex_lines = [
+            sanitize_pdf_text(ln)
+            for ln in raw_page_text.splitlines()
+            if re.search(r"\b(?:bc|dbm|wmm|gsb|subgrade|carriageway|tcs)\b", ln, re.I)
+        ]
+        flex_raw = " ; ".join(flex_lines[:8]) if flex_lines else flat[:400]
+        emitted.append(
+            PavementDesignExtraction(
+                pavement_type="FLEXIBLE",
+                roadway_element=page_elem_default,
+                design_life_years=design_life,
+                design_msa=design_msa,
+                cbr_pct=cbr_pct,
+                bc_mm=txt_layers["bc_mm"],
+                dbm_mm=txt_layers["dbm_mm"],
+                wmm_mm=txt_layers["wmm_mm"],
+                gsb_mm=txt_layers["gsb_mm"],
+                pqc_mm=None,
+                dlc_mm=None,
+                source_location=f"Page {page.page_num}",
+                raw_text=sanitize_pdf_text(flex_raw[:500]),
+            )
+        )
+
+    if has_rigid:
+        pqc_iter: list[float | None] = (
+            [float(v) for v in unique_pqcs] if unique_pqcs else [txt_layers["pqc_mm"]]
+        )
+        rigid_lines = [
+            sanitize_pdf_text(ln)
+            for ln in raw_page_text.splitlines()
+            if re.search(
+                r"\b(?:pqc|dlc|gsb|slip\s+road|service\s+road|carriageway|tcs)\b", ln, re.I
+            )
+        ]
+        rigid_raw = " ; ".join(rigid_lines[:10]) if rigid_lines else flat[:400]
+        for pqc_val in pqc_iter:
+            elem = _infer_pavement_roadway_element(flat, pqc_mm=pqc_val)
+            if page_elem_default == "SLIP_SERVICE_ROAD":
+                elem = "SLIP_SERVICE_ROAD"
+            emitted.append(
+                PavementDesignExtraction(
+                    pavement_type="RIGID",
+                    roadway_element=elem,
+                    design_life_years=design_life,
+                    design_msa=design_msa,
+                    cbr_pct=cbr_pct,
+                    bc_mm=None,
+                    dbm_mm=None,
+                    wmm_mm=None,
+                    gsb_mm=txt_layers["gsb_mm"],
+                    pqc_mm=pqc_val,
+                    dlc_mm=txt_layers["dlc_mm"],
+                    source_location=f"Page {page.page_num}",
+                    raw_text=sanitize_pdf_text(rigid_raw[:500]),
+                )
+            )
+
+    if emitted:
+        return emitted
+
+    pavement_type = "UNSPECIFIED"
+    if re.search(r"\bflexible\b", flat, re.I):
         pavement_type = "FLEXIBLE"
     elif re.search(r"\brigid\b", flat, re.I):
         pavement_type = "RIGID"
@@ -759,6 +962,7 @@ def extract_pavement_designs_deterministic(page: PdfPageContent) -> list[Pavemen
     return [
         PavementDesignExtraction(
             pavement_type=pavement_type,
+            roadway_element=page_elem_default,
             design_life_years=design_life,
             design_msa=design_msa,
             cbr_pct=cbr_pct,
@@ -1525,6 +1729,16 @@ def extract_structures_deterministic(
     is_dpr = source_role == "DRAFT_DPR"
 
     if is_sb:
+        if (
+            "work zone traffic management" in page_low
+            or "traffic management plan" in page_low
+            or "barricading type" in page_low
+            or "deployment of flagman" in page_low
+        ):
+            return StructureScheduleExtraction()
+        if "structures with footpaths" in page_low or "footpath width" in page_low:
+            if "major bridges (main" not in page_low and "minor bridges (main" not in page_low:
+                return StructureScheduleExtraction()
         state.setdefault("sb_excluded", False)
         # Clear summary mode when non-structure sections start cleanly (ignore 7.1 specs / 8+)
         if _SB_STRUCTURE_SECTION_RE.search(page_text):
@@ -1613,12 +1827,20 @@ def extract_structures_deterministic(
                     _record_metric("rob_count", row_snip)
             continue
 
-        # Skip drains, walls, canal syphons, footpath sub-tables, signage/lighting tables
+        # Skip drains, walls, canal syphons, footpath sub-tables, work-zone, signage/lighting tables
         first_three_low = " ".join(" ".join(c or "" for c in r) for r in table[:3]).lower()
-        if "footpath width" in first_three_low or "structures with footpaths" in page_low:
-            if "footpath" in first_three_low or "major bridges (main" not in page_low:
-                if "footpath" in first_three_low:
-                    continue
+        if (
+            "footpath width" in first_three_low
+            or "footpath" in first_three_low
+            or "structures with footpaths" in page_low
+            or "work zone" in t_low
+            or "traffic management" in t_low
+            or "construction activity" in first_three_low
+            or "barricading" in first_three_low
+            or "retaining wall" in first_three_low
+            or "toe wall" in first_three_low
+        ):
+            continue
         if re.search(
             r"\b(?:canal\s+syphon|lined\s+drain|unlined\s+drain|median\s+drain|"
             r"road\s+signs?|mandatory/regulatory|cautionary/warning|solar\s+blinkers|"
@@ -2255,14 +2477,36 @@ def _chunk_pages_for_llm(
 def _resolve_chunk_page(
     source_location: str | None,
     chunk: list[PdfPageContent],
+    preferred_tokens: tuple[str, ...] = (),
 ) -> PdfPageContent:
+    """Resolve an exact PDF page inside ``chunk``, preferring PDF page cues and evidence match."""
+    by_num = {p.page_num: p for p in chunk}
     if source_location:
-        m = re.search(r"pages?\s+(\d+)", source_location, re.I)
-        if m:
-            target = int(m.group(1))
-            for p in chunk:
-                if p.page_num == target:
-                    return p
+        pdf_m = re.search(r"pdf\s+pages?\s*(\d+)", source_location, re.I)
+        if pdf_m and int(pdf_m.group(1)) in by_num:
+            return by_num[int(pdf_m.group(1))]
+        for pm in re.finditer(r"pages?\s+(\d+)", source_location, re.I):
+            t = int(pm.group(1))
+            if t in by_num:
+                return by_num[t]
+
+    if preferred_tokens:
+        best_p: PdfPageContent | None = None
+        best_hits = 0
+        for p in chunk:
+            if _is_soil_cbr_lab_page(p.text):
+                continue
+            low_p = p.text.lower()
+            hits = sum(1 for tok in preferred_tokens if tok and tok.lower() in low_p)
+            if hits > best_hits:
+                best_hits = hits
+                best_p = p
+        if best_p is not None:
+            return best_p
+
+    for p in chunk:
+        if not _is_soil_cbr_lab_page(p.text):
+            return p
     return chunk[0]
 
 
@@ -2401,19 +2645,23 @@ async def _persist_tcs_extraction(
             for val in (seg.bc_mm, seg.dbm_mm, seg.wmm_mm, seg.gsb_mm, seg.pqc_mm, seg.dlc_mm)
         ):
             pav_type = "RIGID" if (seg.pqc_mm is not None or seg.dlc_mm is not None) else "FLEXIBLE"
+            seg_elem = _infer_pavement_roadway_element(
+                f"{seg.tcs_type} {raw_text}", pqc_mm=seg.pqc_mm
+            )
             await conn.execute(
                 """
                 INSERT INTO pavement_designs (
-                    id, project_id, source_role, pavement_type, chainage_system,
+                    id, project_id, source_role, pavement_type, roadway_element, chainage_system,
                     start_ch_m, end_ch_m, design_life_years, design_msa,
                     bc_mm, dbm_mm, wmm_mm, gsb_mm, pqc_mm, dlc_mm, provenance_id
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     str(uuid.uuid4()),
                     project_id,
                     source_role,
                     pav_type,
+                    seg_elem,
                     seg.chainage_system,
                     start_m,
                     end_m,
@@ -2467,6 +2715,30 @@ async def _persist_structures_extraction(
             )
         ):
             continue
+        item_pg_num, item_pg_text = _resolve_item_page(
+            item.source_location, pages_by_num, default_pg
+        )
+        if file_row.artifact_role in {"SCHEDULE_B", "CONTRACT_SCHEDULES"}:
+            pg_low_check = (item_pg_text or "").lower()
+            item_meta = (
+                f"{item.source_location or ''} {item.proposed_action or ''} {item.raw_text or ''}"
+            ).lower()
+            if ch_m is None:
+                continue
+            if (
+                "work zone traffic management" in pg_low_check
+                or "traffic management plan" in pg_low_check
+                or "barricading" in pg_low_check
+                or "structures with footpaths" in pg_low_check
+                or "footpath width" in pg_low_check
+                or "traffic management" in item_meta
+                or "footpath" in item_meta
+                or "temporary diversion" in item_meta
+                or "retaining wall" in item_meta
+                or "toe wall" in item_meta
+                or "canal syphon" in item_meta
+            ):
+                continue
         dedup_key = (
             file_row.artifact_role,
             canonical_type,
@@ -2477,9 +2749,6 @@ async def _persist_structures_extraction(
                 continue
             seen_struct_keys.add(dedup_key)
 
-        item_pg_num, item_pg_text = _resolve_item_page(
-            item.source_location, pages_by_num, default_pg
-        )
         raw_text = _anchor_raw_text(sanitize_pdf_text(item.raw_text), item_pg_text)
         prov_id = str(uuid.uuid4())
         span = ParsedProvenanceSpan(
@@ -2694,106 +2963,214 @@ async def _extract_pdf_file(
         ):
             return
         effective_role = role_override or ("PAVEMENT_DESIGN" if role == "PAVEMENT_DESIGN" else role)
-        if (
-            re.search(r"\bservice\s+road\b", pav.pavement_type, re.I)
-            and "main" not in pav.pavement_type.lower()
-        ):
-            return
-        pav_key = (
-            effective_role,
-            pav.pavement_type,
-            pav.design_life_years,
-            pav.design_msa,
-            pav.bc_mm,
-            pav.dbm_mm,
-            pav.wmm_mm,
-            pav.gsb_mm,
-            pav.pqc_mm,
-            pav.dlc_mm,
-        )
-        if pav_key in seen_pav_keys:
-            return
-        seen_pav_keys.add(pav_key)
 
-        anchored_raw = _anchor_raw_text(sanitize_pdf_text(pav.raw_text), page.text)
-        # Ensure verbatim table/value lines containing extracted crust thicknesses stay in span
-        req_nums = [
-            f"{val:g}"
-            for val in (
-                pav.design_msa,
-                pav.bc_mm,
-                pav.dbm_mm,
-                pav.wmm_mm,
-                pav.gsb_mm,
-                pav.pqc_mm,
-                pav.dlc_mm,
+        raw_type_low = (pav.pavement_type or "").lower()
+        has_flex_vals = pav.bc_mm is not None or pav.dbm_mm is not None or pav.wmm_mm is not None
+        has_rigid_vals = pav.pqc_mm is not None or pav.dlc_mm is not None
+
+        # Normalize ambiguous/verbose mixed LLM rows cleanly into separate Flexible vs Rigid rows
+        sub_objs: list[tuple[str, PavementDesignExtraction]] = []
+        if has_flex_vals and has_rigid_vals:
+            flex_sub = pav.model_copy(
+                update={
+                    "pavement_type": "FLEXIBLE",
+                    "roadway_element": _infer_pavement_roadway_element(
+                        f"{pav.pavement_type} {pav.source_location} {pav.raw_text}",
+                        pqc_mm=None,
+                        is_flexible=True,
+                    )
+                    if pav.roadway_element == "MCW"
+                    else pav.roadway_element,
+                    "pqc_mm": None,
+                    "dlc_mm": None,
+                }
             )
-            if val is not None
-        ]
-        if req_nums and any(tok not in anchored_raw for tok in req_nums):
-            matched_lines: list[str] = []
-            search_pages = [page] + [
-                p for p in selected_pages if abs(p.page_num - page.page_num) <= 10
-            ]
-            for sp_pg in search_pages:
-                for raw_ln in (sp_pg.text or "").splitlines():
-                    clean_ln = sanitize_pdf_text(raw_ln)
-                    if clean_ln and any(
-                        re.search(rf"\b{re.escape(tok)}\b", clean_ln) for tok in req_nums
-                    ) and any(
-                        k in clean_ln.lower()
-                        for k in ("bc", "dbm", "wmm", "gsb", "pqc", "dlc", "msa", "crust", "mm")
-                    ):
-                        if clean_ln not in matched_lines and clean_ln not in anchored_raw:
-                            matched_lines.append(clean_ln)
-                        if len(matched_lines) >= 6:
-                            break
-                if len(matched_lines) >= 6:
-                    break
-            if matched_lines:
-                anchored_raw = f"{anchored_raw} | {' ; '.join(matched_lines)}"
+            rigid_ctx = (
+                f"{pav.pavement_type} {pav.source_location} {pav.raw_text} "
+                f"{page.text if (pav.pqc_mm is not None and 200.0 <= pav.pqc_mm <= 255.0) else ''}"
+            )
+            rigid_elem: Literal["MCW", "SLIP_SERVICE_ROAD"] = (
+                "SLIP_SERVICE_ROAD"
+                if (
+                    pav.roadway_element == "SLIP_SERVICE_ROAD"
+                    or _infer_pavement_roadway_element(rigid_ctx, pqc_mm=pav.pqc_mm)
+                    == "SLIP_SERVICE_ROAD"
+                )
+                else "MCW"
+            )
+            rigid_sub = pav.model_copy(
+                update={
+                    "pavement_type": "RIGID",
+                    "roadway_element": rigid_elem,
+                    "bc_mm": None,
+                    "dbm_mm": None,
+                    "wmm_mm": None,
+                }
+            )
+            sub_objs.extend([("FLEXIBLE", flex_sub), ("RIGID", rigid_sub)])
+        else:
+            is_flex_text = "flexible" in raw_type_low and "rigid" not in raw_type_low
+            is_rigid_text = "rigid" in raw_type_low and "flexible" not in raw_type_low
+            norm_type = (
+                "RIGID"
+                if (has_rigid_vals or is_rigid_text)
+                else ("FLEXIBLE" if (has_flex_vals or is_flex_text) else "UNSPECIFIED")
+            )
+            elem_ctx = f"{pav.pavement_type} {pav.source_location} {pav.raw_text}"
+            if (
+                norm_type == "RIGID"
+                and pav.pqc_mm is not None
+                and 200.0 <= pav.pqc_mm <= 255.0
+            ):
+                elem_ctx = f"{elem_ctx} {page.text}"
+            inferred_elem = _infer_pavement_roadway_element(
+                elem_ctx,
+                pqc_mm=pav.pqc_mm,
+                is_flexible=(norm_type == "FLEXIBLE"),
+            )
+            is_slip = (
+                pav.roadway_element == "SLIP_SERVICE_ROAD"
+                or inferred_elem == "SLIP_SERVICE_ROAD"
+            )
+            final_elem: Literal["MCW", "SLIP_SERVICE_ROAD"] = (
+                "SLIP_SERVICE_ROAD" if is_slip else "MCW"
+            )
+            sub_objs.append(
+                (
+                    norm_type,
+                    pav.model_copy(
+                        update={"pavement_type": norm_type, "roadway_element": final_elem}
+                    ),
+                )
+            )
 
-        prov_id = str(uuid.uuid4())
-        await _insert_provenance_span(
-            conn,
-            ParsedProvenanceSpan(
-                id=prov_id,
-                project_id=project_id,
-                file_id=file_row.id,
-                location_ref=pav.source_location or f"Page {page.page_num}",
-                page_num=page.page_num,
-                sheet_name=None,
-                cell_ref=None,
-                bbox_json=None,
-                raw_text=anchored_raw[:1200],
-                numeric_value=pav.design_msa or pav.dbm_mm or pav.pqc_mm,
-            ),
-        )
-        stats.spans_inserted += 1
-        await conn.execute(
-            """
-            INSERT INTO pavement_designs (
-                id, project_id, source_role, pavement_type, chainage_system,
-                start_ch_m, end_ch_m, design_life_years, design_msa,
-                bc_mm, dbm_mm, wmm_mm, gsb_mm, pqc_mm, dlc_mm, provenance_id
-            ) VALUES (?, ?, ?, ?, 'unspecified', NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                str(uuid.uuid4()),
-                project_id,
+        for norm_type, norm_pav in sub_objs:
+            pav_key = (
                 effective_role,
-                pav.pavement_type,
-                pav.design_life_years,
-                pav.design_msa,
-                pav.bc_mm,
-                pav.dbm_mm,
-                pav.wmm_mm,
-                pav.gsb_mm,
-                pav.pqc_mm,
-                pav.dlc_mm,
-                prov_id,
-            ),
-        )
+                norm_pav.pavement_type,
+                norm_pav.roadway_element,
+                norm_pav.design_life_years,
+                norm_pav.design_msa,
+                norm_pav.bc_mm,
+                norm_pav.dbm_mm,
+                norm_pav.wmm_mm,
+                norm_pav.gsb_mm,
+                norm_pav.pqc_mm,
+                norm_pav.dlc_mm,
+            )
+            if pav_key in seen_pav_keys:
+                continue
+            seen_pav_keys.add(pav_key)
+
+            clean_cand = sanitize_pdf_text(norm_pav.raw_text)
+            req_nums = [
+                f"{val:g}"
+                for val in (
+                    norm_pav.design_msa,
+                    norm_pav.bc_mm,
+                    norm_pav.dbm_mm,
+                    norm_pav.wmm_mm,
+                    norm_pav.gsb_mm,
+                    norm_pav.pqc_mm,
+                    norm_pav.dlc_mm,
+                )
+                if val is not None
+            ]
+
+            # Preserve multi-cell verbatim table extractions directly without single-line shrinking
+            if clean_cand and "|" in clean_cand and ";" in clean_cand and (
+                not req_nums or all(tok in clean_cand for tok in req_nums)
+            ):
+                anchored_raw = clean_cand
+            else:
+                anchored_raw = _anchor_raw_text(clean_cand, page.text)
+                if req_nums and any(tok not in anchored_raw for tok in req_nums):
+                    matched_lines: list[str] = []
+                    # Check structured tables on THIS exact page first (e.g. Table 9-1 / 9-2)
+                    for tbl in page.tables:
+                        tbl_str = " ; ".join(
+                            " | ".join(c.strip() for c in r if c and c.strip())
+                            for r in tbl
+                            if any(c and c.strip() for c in r)
+                        )
+                        if tbl_str and all(tok in tbl_str for tok in req_nums):
+                            tbl_low = tbl_str.lower()
+                            if norm_type == "FLEXIBLE" and "pqc" in tbl_low and "bc" not in tbl_low:
+                                continue
+                            if norm_type == "RIGID" and "bc" in tbl_low and "pqc" not in tbl_low:
+                                continue
+                            cap = _match_pavement_table_caption(page.text, tbl)
+                            anchored_raw = f"{cap} | {tbl_str}" if cap else tbl_str
+                            break
+                    if any(tok not in anchored_raw for tok in req_nums):
+                        # Only inspect lines on THIS exact page (never cross-page PQC pollution)
+                        page_lines = [
+                            sanitize_pdf_text(ln) for ln in (page.text or "").splitlines()
+                        ]
+                        for idx_ln, clean_ln in enumerate(page_lines):
+                            if not clean_ln:
+                                continue
+                            ln_low = clean_ln.lower()
+                            if norm_type == "FLEXIBLE" and "pqc" in ln_low and "bc" not in ln_low:
+                                continue
+                            if any(
+                                re.search(rf"\b{re.escape(tok)}\b", clean_ln) for tok in req_nums
+                            ):
+                                ctx_prev = page_lines[idx_ln - 1] if idx_ln > 0 else ""
+                                joined = (
+                                    f"{ctx_prev} {clean_ln}".strip()
+                                    if ctx_prev and len(ctx_prev) < 60
+                                    else clean_ln
+                                )
+                                if joined not in matched_lines and joined not in anchored_raw:
+                                    matched_lines.append(joined)
+                                if len(matched_lines) >= 6:
+                                    break
+                        if matched_lines:
+                            anchored_raw = f"{anchored_raw} | {' ; '.join(matched_lines)}"
+
+            prov_id = str(uuid.uuid4())
+            await _insert_provenance_span(
+                conn,
+                ParsedProvenanceSpan(
+                    id=prov_id,
+                    project_id=project_id,
+                    file_id=file_row.id,
+                    location_ref=norm_pav.source_location or f"Page {page.page_num}",
+                    page_num=page.page_num,
+                    sheet_name=None,
+                    cell_ref=None,
+                    bbox_json=None,
+                    raw_text=anchored_raw[:1200],
+                    numeric_value=norm_pav.design_msa or norm_pav.dbm_mm or norm_pav.pqc_mm,
+                ),
+            )
+            stats.spans_inserted += 1
+            await conn.execute(
+                """
+                INSERT INTO pavement_designs (
+                    id, project_id, source_role, pavement_type, roadway_element, chainage_system,
+                    start_ch_m, end_ch_m, design_life_years, design_msa,
+                    bc_mm, dbm_mm, wmm_mm, gsb_mm, pqc_mm, dlc_mm, provenance_id
+                ) VALUES (?, ?, ?, ?, ?, 'unspecified', NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(uuid.uuid4()),
+                    project_id,
+                    effective_role,
+                    norm_pav.pavement_type,
+                    norm_pav.roadway_element,
+                    norm_pav.design_life_years,
+                    norm_pav.design_msa,
+                    norm_pav.bc_mm,
+                    norm_pav.dbm_mm,
+                    norm_pav.wmm_mm,
+                    norm_pav.gsb_mm,
+                    norm_pav.pqc_mm,
+                    norm_pav.dlc_mm,
+                    prov_id,
+                ),
+            )
 
     if role == "TCS_DRAWING":
         if not enable_cad_tile_sniper:
@@ -2821,7 +3198,10 @@ async def _extract_pdf_file(
                     model=settings.openai_model_vision,
                     instructions=(
                         "Extract Typical Cross Section (TCS) chainage limits, widths (m), "
-                        "and pavement crust thicknesses (mm) verbatim from this drawing plate."
+                        "and pavement crust thicknesses (mm) verbatim from this drawing plate. "
+                        "Set roadway_element='SLIP_SERVICE_ROAD' if the crust belongs "
+                        "to a service or slip road (such as 230 mm PQC), or 'MCW' if it belongs "
+                        "to the Main Carriageway."
                     ),
                     prompt=(
                         f"File: {file_row.file_name}, Page: {page.page_num}. "
@@ -2895,11 +3275,14 @@ async def _extract_pdf_file(
                     pav_t: Literal["FLEXIBLE", "RIGID", "UNSPECIFIED"] = (
                         "RIGID"
                         if (plate.pqc_mm is not None or plate.dlc_mm is not None)
+                        and plate.bc_mm is None
+                        and plate.dbm_mm is None
                         else "FLEXIBLE"
                     )
                     await _persist_pavement_obj(
                         PavementDesignExtraction(
                             pavement_type=pav_t,
+                            roadway_element=plate.roadway_element,
                             bc_mm=plate.bc_mm,
                             dbm_mm=plate.dbm_mm,
                             wmm_mm=plate.wmm_mm,
@@ -3663,8 +4046,48 @@ async def _extract_pdf_file(
                     conn=conn,
                 )
                 if pav is not None:
-                    pg = _resolve_chunk_page(pav.source_location, chunk)
-                    await _persist_pavement_obj(pav, pg)
+                    pav_tokens = tuple(
+                        f"{val:g}"
+                        for val in (
+                            pav.design_msa,
+                            pav.bc_mm,
+                            pav.dbm_mm,
+                            pav.wmm_mm,
+                            pav.gsb_mm,
+                            pav.pqc_mm,
+                            pav.dlc_mm,
+                        )
+                        if val is not None
+                    )
+                    pg = _resolve_chunk_page(
+                        pav.source_location, chunk, preferred_tokens=pav_tokens
+                    )
+                    if not _is_soil_cbr_lab_page(pg.text):
+                        layer_nums = [
+                            f"{val:g}"
+                            for val in (
+                                pav.bc_mm,
+                                pav.dbm_mm,
+                                pav.wmm_mm,
+                                pav.gsb_mm,
+                                pav.pqc_mm,
+                                pav.dlc_mm,
+                            )
+                            if val is not None
+                        ]
+                        pg_blob = f"{pg.text} {json.dumps(pg.tables, ensure_ascii=False)}"
+                        # Skip LLM duplicate crust rows anchored to narrative intro pages
+                        # lacking the actual layer numbers when deterministic rows exist.
+                        has_det_for_role = any(
+                            k[0] == role and any(v is not None for v in k[5:])
+                            for k in seen_pav_keys
+                        )
+                        all_nums_on_page = all(
+                            re.search(rf"\b{re.escape(tok)}\b", pg_blob)
+                            for tok in layer_nums
+                        )
+                        if not (layer_nums and has_det_for_role and not all_nums_on_page):
+                            await _persist_pavement_obj(pav, pg)
 
             if role == "TRAFFIC_SURVEY" or (
                 role in {"DRAFT_DPR", "TECHNICAL_REPORT_OTHER"}
@@ -3793,7 +4216,9 @@ async def _extract_pdf_file(
                         instructions=(
                             "Extract proposed highway structures (culverts, bridges, VUP, LVUP, "
                             "ROB, junctions, bus bays, truck lay-byes) and proposed counts, "
-                            "excluding existing counts, drains, walls, signage, and lighting."
+                            "excluding existing counts, Work Zone Traffic Management tables, "
+                            "Details of Structures with Footpaths tables, retaining/toe walls, "
+                            "drains, signage, and lighting."
                         ),
                         prompt=chunk_prompt,
                         text_format=StructureScheduleExtraction,

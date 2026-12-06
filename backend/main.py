@@ -3,26 +3,48 @@
 from __future__ import annotations
 
 import asyncio
+import sys
+import types
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, Request
-from fastapi.exceptions import RequestValidationError
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
-from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from backend.config import Settings, get_settings
-from backend.db.database import get_database
-from backend.models.api import ErrorDetail, ErrorEnvelope, HealthResponse
-from backend.routes._helpers import AppError, get_app_database, get_app_settings
-from backend.routes.audits import AuditPipelineBroker
-from backend.routes.audits import router as audits_router
-from backend.routes.benchmarks import router as benchmarks_router
-from backend.routes.chat import router as chat_router
-from backend.routes.projects import router as projects_router
-from backend.routes.reviews import router as reviews_router
+def _ensure_backend_package() -> None:
+    """Allow importing ``backend.*`` whether launched from repo root or service root."""
+    if "backend" in sys.modules:
+        return
+    pkg_dir = Path(__file__).resolve().parent
+    parent_dir = pkg_dir.parent
+    if (parent_dir / "backend").is_dir():
+        parent_str = str(parent_dir)
+        if parent_str not in sys.path:
+            sys.path.insert(0, parent_str)
+        return
+    pkg = types.ModuleType("backend")
+    pkg.__path__ = [str(pkg_dir)]
+    sys.modules["backend"] = pkg
+
+
+_ensure_backend_package()
+
+from fastapi import FastAPI, Request  # noqa: E402
+from fastapi.exceptions import RequestValidationError  # noqa: E402
+from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
+from fastapi.responses import JSONResponse  # noqa: E402
+from starlette.exceptions import HTTPException as StarletteHTTPException  # noqa: E402
+
+from backend.config import Settings, get_settings  # noqa: E402
+from backend.db.database import get_database  # noqa: E402
+from backend.models.api import ErrorDetail, ErrorEnvelope, HealthResponse  # noqa: E402
+from backend.routes._helpers import AppError, get_app_database, get_app_settings  # noqa: E402
+from backend.routes.audits import AuditPipelineBroker  # noqa: E402
+from backend.routes.audits import router as audits_router  # noqa: E402
+from backend.routes.benchmarks import router as benchmarks_router  # noqa: E402
+from backend.routes.chat import router as chat_router  # noqa: E402
+from backend.routes.projects import router as projects_router  # noqa: E402
+from backend.routes.reviews import router as reviews_router  # noqa: E402
 
 
 def _error_json_response(
@@ -119,6 +141,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             {"exception_type": type(exc).__name__},
         )
 
+    @app.get("/api", response_model=HealthResponse, tags=["health"])
     @app.get("/api/v1/health", response_model=HealthResponse, tags=["health"])
     async def health_check(request: Request) -> HealthResponse | JSONResponse:
         cur_settings = get_app_settings(request)

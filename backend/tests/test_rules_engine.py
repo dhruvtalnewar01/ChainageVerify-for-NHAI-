@@ -33,8 +33,10 @@ from backend.llm.drafter import ProvenanceSpanRow, draft_and_gate_findings, eval
 from backend.llm.extractors import (
     MAX_PAGES_PER_LLM_CHUNK,
     _chunk_pages_for_llm,
+    extract_pavement_designs_deterministic,
     extract_schedule_b_pavement_deterministic,
     extract_schedule_d_deterministic,
+    extract_structures_deterministic,
     extract_tcs_deterministic,
     normalize_tcs_code,
 )
@@ -1290,5 +1292,308 @@ def test_real_data_false_positive_guards() -> None:
     assert "CHN-006" not in rules
     assert "BOQ-003" not in rules
     assert "PAV-005" not in rules
+
+
+def test_pavement_mcw_vs_slip_road_separation_and_tcs13_extraction() -> None:
+    """Suite D separates Flexible/Rigid MCW from Slip/Service Road and enforces Schedule B 5.3."""
+    tcs13a = PdfPageContent(
+        page_num=19,
+        text=(
+            "TCS-13 (A)\n"
+            "2-LANE FLYOVER WITH 7.5 M. SLIP ROAD ON R.H.S\n"
+            "230mm PQC\n150mm DLC\n200mm GSB\n"
+            "CARRIAGEWAY\n300mm PQC\n150mm DLC\n200mm GSB\n"
+        ),
+        char_count=160,
+        needs_vision=False,
+        tables=[],
+    )
+    tcs_items = extract_pavement_designs_deterministic(tcs13a)
+    assert len(tcs_items) == 2
+    mcw_item = next(i for i in tcs_items if i.roadway_element == "MCW")
+    slip_item = next(i for i in tcs_items if i.roadway_element == "SLIP_SERVICE_ROAD")
+    assert mcw_item.pavement_type == "RIGID" and mcw_item.pqc_mm == 300.0
+    assert slip_item.pavement_type == "RIGID" and slip_item.pqc_mm == 230.0
+
+    pdr_p88 = PdfPageContent(
+        page_num=88,
+        text=(
+            "9. PROPOSED CRUST COMPOSITION FOR PROJECT STRETCH\n"
+            "Table 9-1 Proposed Flexible Crust Composition for Main Carriageway\n"
+            "Sr. No. Design CBR % Design Traffic MSA BC DBM Reinforced WMM GSB\n"
+            "1. 10.00% 75 40 50 250 200\n"
+            "Table 9-2 Proposed Rigid Crust Composition for Main Carriageway\n"
+            "1. 10.00% 3483 300 150 200\n"
+        ),
+        char_count=260,
+        needs_vision=False,
+        tables=[
+            [
+                ["Sr. No.", "Design CBR", "Design Traffic", "BC", "DBM", "Reinforced WMM", "GSB"],
+                ["1.", "10.00%", "75", "40", "50", "250", "200"],
+            ],
+            [
+                ["Sr. No.", "Design CBR", "CVPD", "PQC (M-40)", "DLC (M-10)", "GSB"],
+                ["1.", "10.00%", "3483", "300", "150", "200"],
+            ],
+        ],
+    )
+    pdr_items = extract_pavement_designs_deterministic(pdr_p88)
+    assert len(pdr_items) == 2
+    assert pdr_items[0].pavement_type == "FLEXIBLE"
+    assert "Table 9-1" in pdr_items[0].raw_text
+    assert "PQC" not in pdr_items[0].raw_text
+    assert pdr_items[1].pavement_type == "RIGID" and pdr_items[1].gsb_mm == 200.0
+
+    bundle = VerificationBundle(
+        project_id="p-pav-sep",
+        irc_standard="IRC_SP_84_2019",
+        pavement_designs=(
+            PavementDesignRecord(
+                "sb_flex", "SCHEDULE_B", "FLEXIBLE", "design", None, None,
+                None, 75.0, 50.0, 50.0, 250.0, 200.0, None, None, "sp_sbf", "MCW",
+            ),
+            PavementDesignRecord(
+                "sb_rig", "SCHEDULE_B", "RIGID", "design", None, None,
+                None, 75.0, None, None, None, 300.0, 300.0, 150.0, "sp_sbr", "MCW",
+            ),
+            PavementDesignRecord(
+                "pd_flex", "PAVEMENT_DESIGN", "FLEXIBLE", "unspecified", None, None,
+                20.0, 75.0, 50.0, 130.0, 250.0, 200.0, None, None, "sp_pdf", "MCW",
+            ),
+            PavementDesignRecord(
+                "pd_rig", "PAVEMENT_DESIGN", "RIGID", "unspecified", None, None,
+                20.0, 75.0, None, None, None, 200.0, 300.0, 150.0, "sp_pdr", "MCW",
+            ),
+            PavementDesignRecord(
+                "tcs_mcw", "TCS_DRAWING", "RIGID", "design", None, None,
+                None, None, None, None, None, 200.0, 300.0, 150.0, "sp_tcs_m", "MCW",
+            ),
+            PavementDesignRecord(
+                "tcs_slip", "TCS_DRAWING", "RIGID", "design", None, None,
+                None, None, None, None, None, 200.0, 230.0, 150.0, "sp_tcs_s", "SLIP_SERVICE_ROAD",
+            ),
+        ),
+    )
+    findings = run_verification_bundle(bundle)
+    # No PAV-004 false flag comparing MCW PQC 300 against Slip Road PQC 230
+    assert not any(f.rule_id == "PAV-004" for f in findings)
+    pav2 = [f for f in findings if f.rule_id == "PAV-002"]
+    # Rigid MCW GSB=200 < 300 IS flagged CRITICAL, Flexible MCW GSB=200 is NOT flagged!
+    assert len(pav2) == 2
+    assert all(f.severity == "CRITICAL" and "Granular Sub Base" in f.title for f in pav2)
+    assert all("Rigid MCW" in f.title for f in pav2)
+
+
+def test_boq005_subitem_and_boq004_footpath_guards() -> None:
+    """BOQ-005 requires matching SoR code & sub-item; BOQ-004 permits SQM for footpaths."""
+    bundle = VerificationBundle(
+        project_id="p-boq-guard",
+        irc_standard="IRC_SP_84_2019",
+        boq_items=(
+            BoqItemRecord(
+                "e1", "ABS Breast Wall", 6, "12.1 (I) A (i)",
+                "Excavation for Structures", "excavation for structures",
+                "Cum", 980.56, 62.06, 60853.55, None, 0, "sp1",
+            ),
+            BoqItemRecord(
+                "e2", "ABS Retaining.", 7, "12.1 (I) A (ii)",
+                "Excavation for Structures", "excavation for structures",
+                "Cum", 79147.0, 71.16, 5632100.52, None, 0, "sp2",
+            ),
+            BoqItemRecord(
+                "fp1", "Abs-Misc", 12, "4.19",
+                (
+                    "Construction of footpath/separator by providing a 150 mm GSB overlaid "
+                    "with pre-cast kerb stone"
+                ),
+                (
+                    "construction of footpath separator by providing a 150 mm gsb overlaid "
+                    "with pre cast kerb stone"
+                ),
+                "Sqm", 28378.0, 100.0, 2837800.0, None, 0, "sp3",
+            ),
+            BoqItemRecord(
+                "tc1", "Abs-MCW(Wid)", 32, "5.2.i",
+                "Providing and applying tack coat with bitumen emulsion",
+                "providing and applying tack coat with bitumen emulsion",
+                "Cum", 10.0, 5000.0, 50000.0, None, 0, "sp4",
+            ),
+        ),
+    )
+    findings = run_verification_bundle(bundle)
+    assert not any(f.rule_id == "BOQ-005" for f in findings)
+    boq4 = [f for f in findings if f.rule_id == "BOQ-004"]
+    assert len(boq4) == 1
+    assert boq4[0].severity == "MAJOR" and "tack coat" in boq4[0].default_observation_text.lower()
+
+
+def test_anti_contradiction_gate_expanded_phrases() -> None:
+    """Quarantine drafted observations containing non-substantiation / uncertainty phrases."""
+    cand = AuditFindingCandidate(
+        rule_id="PAV-002",
+        suite="PAVEMENT",
+        severity="CRITICAL",
+        title="Contractual Crust Deficit",
+        chainage_m=None,
+        extracted_value_summary="BC=40 mm",
+        expected_rule_summary="BC >= 50 mm",
+        irc_clause_ref="IRC:SP:84-2019",
+        default_observation_text="BC is 40 mm.",
+        default_suggested_action="Upgrade BC to 50 mm.",
+        provenance_ids=("sp1",),
+        expected_span_tokens=("40",),
+    )
+    span_map = {
+        "sp1": ProvenanceSpanRow(
+            id="sp1",
+            project_id="p1",
+            file_id="f1",
+            file_name="Pavement.pdf",
+            location_ref="Page 88",
+            page_num=88,
+            sheet_name=None,
+            cell_ref=None,
+            raw_text="Table 9-1 | BC 40 mm",
+            numeric_value=40.0,
+        )
+    }
+    for phrase in (
+        "This thickness is not verified in the table.",
+        "Claim not verified against Schedule B.",
+        "The cited extract does not verify that count.",
+        "Cited excerpts do not independently verify the bridge entry.",
+        "Cited excerpt does not substantiate the BC deficit.",
+        "Attached table excerpts do not establish the bus bay count.",
+        "Provided records do not independently establish the deficit.",
+    ):
+        res = evaluate_provenance_gate(
+            cand,
+            "p1",
+            span_map,
+            DraftedObservation(
+                observation_summary=f"BC is 40 mm in Pavement.pdf (Page 88). {phrase}",
+                suggested_compliance_action="Upgrade BC to 50 mm.",
+                cited_file_names=["Pavement.pdf"],
+                cited_locations=["Page 88"],
+                cited_numeric_values=["40", "50"],
+            ),
+        )
+        assert res.provenance_verified is False
+
+
+def test_schedule_b_footpath_and_workzone_excluded() -> None:
+    """Schedule B structure extraction ignores footpath sub-tables & work-zone traffic plans."""
+    sb_footpath = PdfPageContent(
+        page_num=33,
+        text="Details of Structures with footpaths\nMajor Bridge 147+960",
+        char_count=80,
+        needs_vision=False,
+        tables=[
+            [
+                ["Sr. No.", "Structure", "Location (km)", "Footpath Width"],
+                ["1", "Major Bridge", "147+960", "1.5"],
+            ]
+        ],
+    )
+    sb_workzone = PdfPageContent(
+        page_num=59,
+        text="Work Zone Traffic Management Plans\nBarricading Type - III\nBridge / Culvert",
+        char_count=80,
+        needs_vision=False,
+        tables=[
+            [
+                ["Sr. No.", "From", "To", "Construction Activity", "Diversion"],
+                ["2", "-", "-", "Bridge / Culvert", "Yes"],
+            ]
+        ],
+    )
+    assert extract_structures_deterministic(sb_footpath, source_role="SCHEDULE_B").structures == []
+    assert extract_structures_deterministic(sb_workzone, source_role="SCHEDULE_B").structures == []
+
+
+def test_xlsx_dual_cost_and_human_labels_strip_dashes(tmp_path: Path) -> None:
+    """XLSX Executive Summary shows incremental + total cost and clean labels without en-dashes."""
+    xlsx_bytes = export_findings_xlsx(
+        project={
+            "id": "p-exp",
+            "name": "NH-753B — Sagbara Package",
+            "irc_standard": "IRC_SP_84_2019",
+            "terrain_class": "PLAIN_ROLLING",
+        },
+        audit_run={
+            "id": "r-exp",
+            "status": "COMPLETED",
+            "completed_at": "2026-12-06T00:00:00Z",
+            "api_tokens_in": 0,
+            "api_tokens_out": 0,
+            "estimated_cost_usd": 0.0,
+        },
+        findings=[
+            {
+                "id": "f1",
+                "rule_id": "PAV-002",
+                "suite": "PAVEMENT",
+                "severity": "CRITICAL",
+                "chainage_m": None,
+                "title": "Crust Deficit in PAVEMENT_DESIGN",
+                "extracted_value_summary": "DRAFT_DPR GSB=200 mm",
+                "expected_rule_summary": "IRC_SP_84_2019 Schedule B min=300 mm",
+                "irc_clause_ref": "IRC_SP_84_2019 / SCHEDULE_B Clause 5.3",
+                "observation_text": "Printed pages 30–31 show deficit under PLAIN_ROLLING.",
+                "suggested_action": "Align TCS_DRAWING and SCHEDULE_D.",
+                "provenance_ids_json": '["sp1"]',
+                "provenance_verified": 1,
+                "review_status": "PENDING",
+                "officer_name": None,
+                "officer_remark": None,
+                "reviewed_at": None,
+            }
+        ],
+        provenance_by_id={
+            "sp1": {
+                "id": "sp1",
+                "file_name": "PDR.pdf",
+                "location_ref": "printed pages 30–31",
+            }
+        },
+        total_package_cost_usd=0.4712,
+        total_package_tokens=(200000, 80000),
+    )
+    out = tmp_path / "polish.xlsx"
+    out.write_bytes(xlsx_bytes)
+    wb = openpyxl.load_workbook(out)
+    try:
+        ws_sum = wb["Executive Summary"]
+        sum_map = {
+            ws_sum.cell(r, 1).value: ws_sum.cell(r, 2).value
+            for r in range(1, ws_sum.max_row + 1)
+            if ws_sum.cell(r, 1).value is not None
+        }
+        assert sum_map["Governing IRC Standard"] == "IRC:SP:84-2019"
+        assert sum_map["Terrain Class"] == "Plain & Rolling"
+        assert sum_map["Audit Run Incremental Cost (USD)"] == 0.0
+        assert sum_map["Total Package LLM Cost (incl. Cached Spans, USD)"] == pytest.approx(0.4712)
+        ws_ver = wb["Verified Findings"]
+        row_vals = [str(ws_ver.cell(2, c).value or "") for c in range(1, 13)]
+        joined = " | ".join(row_vals)
+        for raw_tok in (
+            "DRAFT_DPR",
+            "PAVEMENT_DESIGN",
+            "TCS_DRAWING",
+            "SCHEDULE_B",
+            "SCHEDULE_D",
+            "PLAIN_ROLLING",
+            "IRC_SP_84_2019",
+            "\u2013",
+            "\u2014",
+        ):
+            assert raw_tok not in joined
+        assert "IRC:SP:84-2019" in joined
+        assert "Pavement Design Report" in joined
+        assert "Draft DPR" in joined
+        assert "printed pages 30-31" in joined
+    finally:
+        wb.close()
 
 

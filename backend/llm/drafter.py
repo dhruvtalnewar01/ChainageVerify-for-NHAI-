@@ -24,9 +24,13 @@ _KM_SPLIT_RE = re.compile(r"\b(\d+)\+(\d+(?:\.\d+)?)\b")
 _FILE_EXT_RE = re.compile(r"([A-Za-z0-9_\-. ]+\.(?:pdf|xlsx?|xlsm|kmz|kml|pptx))\b", re.I)
 _CONTRADICTION_PHRASE_RE = re.compile(
     r"\b(?:"
+    r"is\s+not\s+verified|"
+    r"not\s+verified|"
+    r"do(?:es)?\s+not\s+(?:independently\s+)?verify|"
     r"not\s+substantiated|"
+    r"does\s+not\s+substantiate|"
     r"unsubstantiated|"
-    r"does\s+not\s+establish|"
+    r"do(?:es)?\s+not\s+(?:independently\s+)?establish|"
     r"unverified|"
     r"cannot\s+be\s+verified|"
     r"not\s+supported\s+by\s+the\s+cited|"

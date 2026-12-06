@@ -13,12 +13,18 @@ from fastapi import APIRouter, Request
 from openai import (
     APIConnectionError,
     APITimeoutError,
-    AsyncOpenAI,
+    AuthenticationError,
     InternalServerError,
     RateLimitError,
 )
 from openai.types.responses import EasyInputMessageParam, ResponseInputParam
 
+from backend.llm.client import (
+    build_async_openai_client,
+    candidate_models_for,
+    is_model_access_error,
+    mark_model_unavailable,
+)
 from backend.models.api import ChatRequest, ChatResponse
 from backend.routes._helpers import (
     AppError,
@@ -335,11 +341,12 @@ async def chat_with_assistant(payload: ChatRequest, request: Request) -> ChatRes
             raise AppError(
                 status_code=503,
                 code="ASSISTANT_UNAVAILABLE",
-                message="Verification assistant service is currently unavailable.",
+                message=(
+                    "Verification assistant requires OPENAI_API_KEY configured in "
+                    "deployment environment variables."
+                ),
             )
-        client: Any = AsyncOpenAI(
-            api_key=settings.openai_api_key.get_secret_value().strip()
-        )
+        client: Any = build_async_openai_client(settings)
     else:
         client = injected_client
 
@@ -360,38 +367,71 @@ async def chat_with_assistant(payload: ChatRequest, request: Request) -> ChatRes
         )
     )
     for turn in payload.history[-10:]:
-        input_items.append(
-            EasyInputMessageParam(role=turn.role, content=turn.content.strip())
-        )
+        cleaned_turn = turn.content.strip()
+        if cleaned_turn:
+            input_items.append(
+                EasyInputMessageParam(role=turn.role, content=cleaned_turn)
+            )
     input_items.append(
         EasyInputMessageParam(role="user", content=payload.message.strip())
     )
 
     last_exc: Exception | None = None
     reply_text = ""
-    for attempt in range(3):
-        try:
-            response = await client.responses.create(
-                model=settings.openai_model_draft,
-                instructions=_SYSTEM_INSTRUCTIONS,
-                input=input_items,
-                store=False,
-            )
-            reply_text = _extract_output_text(response)
-            if reply_text:
-                break
-        except (RateLimitError, APITimeoutError, APIConnectionError, InternalServerError) as exc:
-            last_exc = exc
-            if attempt + 1 >= 3:
-                break
-            await asyncio.sleep(0.6 * (2**attempt))
-        except Exception as exc:
-            logger.warning("Verification assistant request failed (%s)", type(exc).__name__)
-            raise AppError(
-                status_code=503,
-                code="ASSISTANT_UNAVAILABLE",
-                message="Verification assistant could not reach the upstream reasoning service.",
-            ) from exc
+    for active_model in candidate_models_for(settings.openai_model_draft, settings):
+        model_unavailable = False
+        for attempt in range(3):
+            try:
+                response = await client.responses.create(
+                    model=active_model,
+                    instructions=_SYSTEM_INSTRUCTIONS,
+                    input=input_items,
+                    store=False,
+                )
+                reply_text = _extract_output_text(response)
+                if reply_text:
+                    break
+            except AuthenticationError as exc:
+                logger.warning("Verification assistant authentication failed")
+                raise AppError(
+                    status_code=503,
+                    code="ASSISTANT_UNAVAILABLE",
+                    message=(
+                        "Configured OPENAI_API_KEY was rejected. Check your "
+                        "environment variable configuration."
+                    ),
+                ) from exc
+            except (
+                RateLimitError,
+                APITimeoutError,
+                APIConnectionError,
+                InternalServerError,
+            ) as exc:
+                last_exc = exc
+                if attempt + 1 >= 3:
+                    break
+                await asyncio.sleep(0.6 * (2**attempt))
+            except Exception as exc:
+                if is_model_access_error(exc):
+                    last_exc = exc
+                    model_unavailable = True
+                    mark_model_unavailable(active_model, settings)
+                    logger.info(
+                        "Assistant model=%s unavailable on active key; trying fallback",
+                        active_model,
+                    )
+                    break
+                logger.warning("Verification assistant request failed (%s)", type(exc).__name__)
+                raise AppError(
+                    status_code=503,
+                    code="ASSISTANT_UNAVAILABLE",
+                    message=(
+                        "Verification assistant could not reach the upstream reasoning service."
+                    ),
+                ) from exc
+
+        if reply_text or not model_unavailable:
+            break
 
     if not reply_text:
         if last_exc is not None:

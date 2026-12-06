@@ -281,9 +281,9 @@ async def load_verification_bundle(
 
     async with conn.execute(
         """
-        SELECT id, source_role, pavement_type, chainage_system, start_ch_m, end_ch_m,
-               design_life_years, design_msa, bc_mm, dbm_mm, wmm_mm, gsb_mm,
-               pqc_mm, dlc_mm, provenance_id
+        SELECT id, source_role, pavement_type, roadway_element, chainage_system,
+               start_ch_m, end_ch_m, design_life_years, design_msa, bc_mm, dbm_mm,
+               wmm_mm, gsb_mm, pqc_mm, dlc_mm, provenance_id
         FROM pavement_designs
         WHERE project_id = ?
         """,
@@ -310,6 +310,11 @@ async def load_verification_bundle(
             pqc_mm=float(r["pqc_mm"]) if r["pqc_mm"] is not None else None,
             dlc_mm=float(r["dlc_mm"]) if r["dlc_mm"] is not None else None,
             provenance_id=str(r["provenance_id"]),
+            roadway_element=(
+                str(r["roadway_element"])
+                if "roadway_element" in r.keys() and r["roadway_element"] is not None
+                else "MCW"
+            ),
         )
         for r in pav_rows
     )

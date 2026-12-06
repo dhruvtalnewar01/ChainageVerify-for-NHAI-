@@ -13,6 +13,8 @@ from backend.rules.models import (
     SeverityLiteral,
     TcsSegmentRecord,
     VerificationBundle,
+    format_doc_role,
+    format_irc_short,
     load_irc_catalog,
 )
 
@@ -62,6 +64,7 @@ def _format_len_km(meters: float) -> str:
 def run_chainage_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate]:
     """Execute Suite A deterministic chainage interval & cross-document length checks."""
     findings: list[AuditFindingCandidate] = []
+    irc_label = format_irc_short(bundle.irc_standard)
     catalog: dict[str, Any] = load_irc_catalog(bundle.irc_standard)
     cw_cfg = catalog["carriageway"]
     min_cw_m = float(cw_cfg["min_width_m"])
@@ -86,10 +89,10 @@ def run_chainage_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate
                         f"(length={seg.length_m:.2f} m)"
                     ),
                     expected_rule_summary="end_ch_m > start_ch_m with positive segment length",
-                    irc_clause_ref=f"{bundle.irc_standard} Clause 2.1",
+                    irc_clause_ref=f"{irc_label} Clause 2.1",
                     default_observation_text=(
-                        f"TCS segment '{seg.tcs_type}' in {seg.source_role} specifies an invalid "
-                        f"interval from {format_chainage(seg.start_ch_m)} to "
+                        f"TCS segment '{seg.tcs_type}' in {format_doc_role(seg.source_role)} "
+                        f"specifies an invalid interval from {format_chainage(seg.start_ch_m)} to "
                         f"{format_chainage(seg.end_ch_m)} (length {seg.length_m:.2f} m)."
                     ),
                     default_suggested_action=(
@@ -114,7 +117,7 @@ def run_chainage_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate
                     expected_rule_summary=(
                         "Segment length must equal (end_ch_m - start_ch_m) within 2.0 m"
                     ),
-                    irc_clause_ref=f"{bundle.irc_standard} Clause 2.1",
+                    irc_clause_ref=f"{irc_label} Clause 2.1",
                     default_observation_text=(
                         f"TCS segment '{seg.tcs_type}' ({format_chainage(seg.start_ch_m)} to "
                         f"{format_chainage(seg.end_ch_m)}) states length {seg.length_m:.2f} m "
@@ -142,7 +145,7 @@ def run_chainage_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate
                     chainage_m=seg.start_ch_m,
                     extracted_value_summary=f"Carriageway width={seg.carriageway_width_m:.2f} m",
                     expected_rule_summary=(
-                        f"Minimum carriageway width >= {min_cw_m:.2f} m ({bundle.irc_standard})"
+                        f"Minimum carriageway width >= {min_cw_m:.2f} m ({irc_label})"
                     ),
                     irc_clause_ref=clause_xs,
                     default_observation_text=(
@@ -169,7 +172,7 @@ def run_chainage_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate
                     chainage_m=seg.start_ch_m,
                     extracted_value_summary=f"Paved shoulder={seg.paved_shoulder_m:.2f} m",
                     expected_rule_summary=(
-                        f"Minimum paved shoulder >= {min_ps_m:.2f} m ({bundle.irc_standard})"
+                        f"Minimum paved shoulder >= {min_ps_m:.2f} m ({irc_label})"
                     ),
                     irc_clause_ref=clause_xs,
                     default_observation_text=(
@@ -221,15 +224,15 @@ def run_chainage_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate
                         extracted_value_summary=(
                             f"Gap from {format_chainage(max_end)} to "
                             f"{format_chainage(cur.start_ch_m)} "
-                            f"({gap_m:.1f} m) in {source_role} [{axis}]"
+                            f"({gap_m:.1f} m) in {format_doc_role(source_role)} [{axis}]"
                         ),
                         expected_rule_summary="Continuous chainage coverage with gap <= 1.0 m",
-                        irc_clause_ref=f"{bundle.irc_standard} Clause 2.1 / Schedule B",
+                        irc_clause_ref=f"{irc_label} Clause 2.1 / Schedule B",
                         default_observation_text=(
                             f"Unassigned chainage gap of {gap_m:.1f} m detected between "
                             f"{max_end_seg.tcs_type} (ending {format_chainage(max_end)}) and "
                             f"{cur.tcs_type} (starting {format_chainage(cur.start_ch_m)}) "
-                            f"in {source_role}."
+                            f"in {format_doc_role(source_role)}."
                         ),
                         default_suggested_action=(
                             "Assign an explicit TCS cross-section type to close the gap."
@@ -253,11 +256,11 @@ def run_chainage_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate
                             f"(from {format_chainage(cur.start_ch_m)}): {overlap_m:.1f} m"
                         ),
                         expected_rule_summary="Mutually exclusive TCS intervals (overlap <= 1.0 m)",
-                        irc_clause_ref=f"{bundle.irc_standard} Clause 2.1 / Schedule B",
+                        irc_clause_ref=f"{irc_label} Clause 2.1 / Schedule B",
                         default_observation_text=(
                             f"Chainage overlap of {overlap_m:.1f} m detected between "
                             f"{max_end_seg.tcs_type} and {cur.tcs_type} at "
-                            f"{format_chainage(cur.start_ch_m)} in {source_role}."
+                            f"{format_chainage(cur.start_ch_m)} in {format_doc_role(source_role)}."
                         ),
                         default_suggested_action=(
                             "Resolve conflicting TCS boundaries so each meter maps to one TCS."
@@ -316,14 +319,14 @@ def run_chainage_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate
                 abs(mapper.to_design(en_m) - mapper.to_design(st_m)) for st_m, en_m in merged_ex
             )
         prov_ids = tuple(dict.fromkeys(s.provenance_id for s in role_segs[:5]))
-        label = role_name.replace("_", " ").title()
+        label = format_doc_role(role_name)
         length_sources.append((label, merged_len, prov_ids))
 
     seen_roles = {lbl for lbl, _, _ in length_sources}
     for kpi in bundle.summary_kpis:
         if kpi.total_length_m is None or kpi.total_length_m <= 0:
             continue
-        label = kpi.source_role.replace("_", " ").title()
+        label = format_doc_role(kpi.source_role)
         if label in seen_roles and kpi.source_role == "TCS_SCHEDULE":
             continue
         len_prov = kpi.kpi_provenance_ids.get("total_length_m", kpi.provenance_id)
@@ -374,7 +377,7 @@ def run_chainage_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate
                             expected_rule_summary=(
                                 "Identical normalized TCS type across TCS Schedule and Schedule B"
                             ),
-                            irc_clause_ref=f"{bundle.irc_standard} Schedule B Section 2.10 / TCS",
+                            irc_clause_ref=f"{irc_label} Schedule B Section 2.10 / TCS",
                             default_observation_text=(
                                 f"For {format_chainage(seg_a.start_ch_m)} to "
                                 f"{format_chainage(seg_a.end_ch_m)}, TCS Schedule specifies "
@@ -420,7 +423,7 @@ def run_chainage_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate
                             expected_rule_summary=(
                                 "Matching chainage boundaries between TCS Schedule and Schedule B"
                             ),
-                            irc_clause_ref=f"{bundle.irc_standard} Schedule B Section 2.10 / TCS",
+                            irc_clause_ref=f"{irc_label} Schedule B Section 2.10 / TCS",
                             default_observation_text=(
                                 f"TCS boundary/type mismatch between TCS Schedule ({norm_a}: "
                                 f"{format_chainage(seg_a.start_ch_m)}-"
@@ -466,7 +469,7 @@ def run_chainage_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate
                             f"+/-{LENGTH_DIVERGENCE_ABS_M:.0f} m or "
                             f"{LENGTH_DIVERGENCE_PCT * 100:.1f}%"
                         ),
-                        irc_clause_ref=f"{bundle.irc_standard} Clause 1.2 / Schedule B",
+                        irc_clause_ref=f"{irc_label} Clause 1.2 / Schedule B",
                         default_observation_text=(
                             f"Total project length diverges by {diff_m:.1f} m ({pct:.2f}%) "
                             f"between {ref_label} ({_format_len_km(ref_len)}) and "

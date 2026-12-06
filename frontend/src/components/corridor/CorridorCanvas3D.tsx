@@ -27,6 +27,7 @@ interface CorridorCanvas3DProps {
   tcsSegments: CorridorTcsSegmentDTO[];
   anomalyPins: CorridorPinDTO[];
   geodesicLengthM: number;
+  startChainageM?: number;
   selectedPinId: string | null;
   onSelectPin: (pin: CorridorPinDTO) => void;
 }
@@ -302,18 +303,20 @@ function clusterAnomalyPins(
   });
 }
 
-function formatTickKmLabel(chainageM: number): string {
-  const nearestKm = Math.round(chainageM / 1000);
-  if (Math.abs(chainageM - nearestKm * 1000) <= 60) {
+function formatTickKmLabel(chainageM: number, startChainageM = 0): string {
+  const stationM = chainageM + startChainageM;
+  const nearestKm = Math.round(stationM / 1000);
+  if (startChainageM > 0 || Math.abs(stationM - nearestKm * 1000) <= 60) {
     return `Km ${nearestKm}`;
   }
-  return formatChainage(chainageM);
+  return formatChainage(stationM);
 }
 
 function buildChainageTicks(
   effectiveSegments: CorridorPointDTO[][],
   allPoints: CorridorPointDTO[],
-  tf: NormalizedTransform
+  tf: NormalizedTransform,
+  startChainageM = 0
 ): ChainageTickMarker[] {
   if (allPoints.length < 2) return [];
   let minCh = Infinity;
@@ -358,7 +361,7 @@ function buildChainageTicks(
     ticks.push({
       id: `tick-${Math.round(ch)}`,
       chainageM: ch,
-      label: formatTickKmLabel(ch),
+      label: formatTickKmLabel(ch, startChainageM),
       pos,
     });
   }
@@ -659,6 +662,7 @@ function CorridorSceneContent({
   segments,
   tcsSegments,
   anomalyPins,
+  startChainageM = 0,
   selectedPinId,
   onSelectPin,
   onClusterCountChange,
@@ -667,6 +671,7 @@ function CorridorSceneContent({
   segments?: CorridorPointDTO[][];
   tcsSegments: CorridorTcsSegmentDTO[];
   anomalyPins: CorridorPinDTO[];
+  startChainageM?: number;
   selectedPinId: string | null;
   onSelectPin: (pin: CorridorPinDTO) => void;
   onClusterCountChange?: (count: number) => void;
@@ -790,7 +795,7 @@ function CorridorSceneContent({
       );
 
     const clusteredPins = clusterAnomalyPins(anomalyPins, tf);
-    const ticks = buildChainageTicks(effectiveSegments, allPoints, tf);
+    const ticks = buildChainageTicks(effectiveSegments, allPoints, tf, startChainageM);
 
     return {
       lineSegments: lines,
@@ -801,7 +806,7 @@ function CorridorSceneContent({
       clusters: clusteredPins,
       chainageTicks: ticks,
     };
-  }, [points, segments, tcsSegments, anomalyPins]);
+  }, [points, segments, tcsSegments, anomalyPins, startChainageM]);
 
   useEffect(() => {
     onClusterCountChange?.(clusters.length);
@@ -925,6 +930,7 @@ export function CorridorCanvas3D({
   tcsSegments,
   anomalyPins,
   geodesicLengthM,
+  startChainageM = 0,
   selectedPinId,
   onSelectPin,
 }: CorridorCanvas3DProps) {
@@ -962,6 +968,7 @@ export function CorridorCanvas3D({
       tcsSegments={tcsSegments}
       anomalyPins={anomalyPins}
       geodesicLengthM={geodesicLengthM}
+      startChainageM={startChainageM}
       selectedPinId={selectedPinId}
       onSelectPin={onSelectPin}
       fallbackReason="WebGL context unavailable on this device; displaying interactive 2D alignment profile."
@@ -1026,6 +1033,7 @@ export function CorridorCanvas3D({
             segments={segments}
             tcsSegments={tcsSegments}
             anomalyPins={anomalyPins}
+            startChainageM={startChainageM}
             selectedPinId={selectedPinId}
             onSelectPin={onSelectPin}
             onClusterCountChange={setBeaconCount}

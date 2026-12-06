@@ -10,6 +10,8 @@ from backend.rules.models import (
     SeverityLiteral,
     StructureRecord,
     VerificationBundle,
+    format_doc_role,
+    format_irc_short,
     load_irc_catalog,
 )
 
@@ -59,7 +61,7 @@ def canonical_structure_family(raw_type: str) -> str:
 
 
 def _role_display(role: str) -> str:
-    return role.replace("_", " ").title()
+    return format_doc_role(role)
 
 
 _ACRONYM_FAMILY_LABELS = frozenset({"VUPs", "LVUPs", "SVUPs", "ROBs", "PUPs"})
@@ -73,6 +75,7 @@ def _format_family_label_prose(label: str) -> str:
 def run_reconcile_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate]:
     """Execute Suite C cross-schedule structure count, chainage, and clearance checks."""
     findings: list[AuditFindingCandidate] = []
+    irc_label = format_irc_short(bundle.irc_standard)
     catalog = load_irc_catalog(bundle.irc_standard)
     struct_cfg = catalog["structures"]
     vup_min_vc = float(struct_cfg["vup_min_clearance_m"])
@@ -131,15 +134,16 @@ def run_reconcile_suite(bundle: VerificationBundle) -> list[AuditFindingCandidat
                         chainage_m=st.chainage_m,
                         extracted_value_summary=(
                             f"{fam} vertical clearance={st.vertical_clearance_m:.2f} m "
-                            f"({st.source_role})"
+                            f"({format_doc_role(st.source_role)})"
                         ),
                         expected_rule_summary=(
                             f"Minimum vertical clearance >= {min_vc:.2f} m for {fam}"
                         ),
                         irc_clause_ref=vc_clause,
                         default_observation_text=(
-                            f"{fam} at {ch_str} in {st.source_role} provides vertical clearance "
-                            f"of {st.vertical_clearance_m:.2f} m, below IRC minimum {min_vc:.2f} m."
+                            f"{fam} at {ch_str} in {format_doc_role(st.source_role)} provides "
+                            f"vertical clearance of {st.vertical_clearance_m:.2f} m, below IRC "
+                            f"minimum {min_vc:.2f} m."
                         ),
                         default_suggested_action=(
                             f"Increase vertical clearance to >= {min_vc:.2f} m per {vc_clause}."
@@ -252,7 +256,7 @@ def run_reconcile_suite(bundle: VerificationBundle) -> list[AuditFindingCandidat
                         expected_rule_summary=(
                             f"Itemized schedule and summary count must match for {prose_label}"
                         ),
-                        irc_clause_ref=f"{bundle.irc_standard} Schedule B / DPR Consistency",
+                        irc_clause_ref=f"{irc_label} Schedule B / DPR Consistency",
                         default_observation_text=(
                             f"{_role_display(source_role)} itemizes {existing_entry[0]} "
                             f"{prose_label} but its summary table states {int_val}."
@@ -290,7 +294,7 @@ def run_reconcile_suite(bundle: VerificationBundle) -> list[AuditFindingCandidat
                 expected_rule_summary=(
                     f"Identical {prose_label} count across Schedule B/C, Draft DPR, and PPT"
                 ),
-                irc_clause_ref=f"{bundle.irc_standard} Schedule B & Appraisal Consistency",
+                irc_clause_ref=f"{irc_label} Schedule B & Appraisal Consistency",
                 default_observation_text=(
                     f"Cross-document reconciliation detected a mismatch of {diff} "
                     f"{prose_label} across deliverables ({'; '.join(summary_parts)})."
@@ -360,7 +364,7 @@ def run_reconcile_suite(bundle: VerificationBundle) -> list[AuditFindingCandidat
                             "proposal in Schedule B within +/-250 m"
                         ),
                         irc_clause_ref=(
-                            f"{bundle.irc_standard} Schedule A / Schedule B Reconciliation"
+                            f"{irc_label} Schedule A / Schedule B Reconciliation"
                         ),
                         default_observation_text=(
                             f"Existing {ex_fam} at {format_chainage(ex_br.chainage_m)} "

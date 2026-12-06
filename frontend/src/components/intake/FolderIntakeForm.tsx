@@ -1,6 +1,12 @@
 "use client";
 
-import { useRef, useState, type DragEvent, type FormEvent } from "react";
+import {
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type DragEvent,
+  type FormEvent,
+} from "react";
 import {
   AlertCircle,
   CheckCircle2,
@@ -30,6 +36,7 @@ interface FolderIntakeFormProps {
 type IntakeMode = "local" | "upload";
 
 const ACCEPTED_EXT_LIST = [".pdf", ".xlsx", ".xlsm", ".kmz", ".kml", ".pptx"];
+const NOOP_SUBSCRIBE = () => () => {};
 
 function isSupportedFile(fileName: string): boolean {
   const low = fileName.toLowerCase();
@@ -48,7 +55,16 @@ function sanitizeDirectoryPath(raw: string): string {
 }
 
 export function FolderIntakeForm({ onProjectCreated }: FolderIntakeFormProps) {
-  const [mode, setMode] = useState<IntakeMode>("local");
+  const isRemoteHost = useSyncExternalStore(
+    NOOP_SUBSCRIBE,
+    () =>
+      typeof window !== "undefined" &&
+      window.location.hostname !== "localhost" &&
+      window.location.hostname !== "127.0.0.1",
+    () => false
+  );
+  const [modeOverride, setMode] = useState<IntakeMode | null>(null);
+  const mode: IntakeMode = modeOverride ?? (isRemoteHost ? "upload" : "local");
   const [projectName, setProjectName] = useState("");
   const [directoryPath, setDirectoryPath] = useState("");
   const [ircStandard, setIrcStandard] = useState<IrcStandardSetting>("AUTO");

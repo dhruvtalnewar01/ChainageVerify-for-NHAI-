@@ -5,6 +5,7 @@ import { EmptyState } from "@/components/layout/EmptyState";
 import { SkeletonRows } from "@/components/layout/SkeletonRows";
 import {
   formatChainage,
+  formatReadableText,
   formatSuiteLabel,
   reviewStatusStyle,
   severityStyle,
@@ -276,16 +277,16 @@ export function FindingsTable({
                       <td className="min-w-[260px]">
                         <div className="space-y-0.5">
                           <p className="text-base font-bold text-[#08131F]">
-                            {item.title}
+                            {formatReadableText(item.title)}
                           </p>
                           <p className="line-clamp-2 text-sm font-medium text-[#2E4F6B]">
-                            {item.extracted_value_summary}
+                            {formatReadableText(item.extracted_value_summary)}
                           </p>
                         </div>
                       </td>
                       <td>
                         <span className="tabular-mono text-sm font-semibold text-[#08131F]">
-                          {item.irc_clause_ref}
+                          {formatReadableText(item.irc_clause_ref)}
                         </span>
                       </td>
                       <td>

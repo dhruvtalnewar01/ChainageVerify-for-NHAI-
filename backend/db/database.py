@@ -17,7 +17,10 @@ async def configure_connection(conn: aiosqlite.Connection) -> aiosqlite.Connecti
     """Apply canonical SQLite pragmas and row factory to a connection."""
     conn.row_factory = aiosqlite.Row
     await conn.execute("PRAGMA foreign_keys = ON;")
-    await conn.execute("PRAGMA journal_mode = WAL;")
+    try:
+        await conn.execute("PRAGMA journal_mode = WAL;")
+    except Exception:
+        await conn.execute("PRAGMA journal_mode = DELETE;")
     await conn.execute("PRAGMA busy_timeout = 5000;")
     return conn
 
@@ -27,6 +30,7 @@ class Database:
 
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
+        self._schema_ready = False
 
     async def _apply_additive_migrations(self, conn: aiosqlite.Connection) -> None:
         """Apply safe additive column/table migrations to pre-existing SQLite databases."""
@@ -42,6 +46,14 @@ class Database:
         if kpi_cols and "kpi_provenance_json" not in kpi_cols:
             await conn.execute(
                 "ALTER TABLE summary_kpis ADD COLUMN kpi_provenance_json TEXT"
+            )
+
+        async with conn.execute("PRAGMA table_info(pavement_designs)") as cur:
+            pav_cols = {str(row["name"]) for row in await cur.fetchall()}
+        if pav_cols and "roadway_element" not in pav_cols:
+            await conn.execute(
+                "ALTER TABLE pavement_designs ADD COLUMN "
+                "roadway_element TEXT NOT NULL DEFAULT 'MCW'"
             )
 
         await conn.executescript(
@@ -85,14 +97,20 @@ class Database:
             await conn.executescript(schema_sql)
             await self._apply_additive_migrations(conn)
             await conn.commit()
+        self._schema_ready = True
 
     @asynccontextmanager
     async def connection(self) -> AsyncIterator[aiosqlite.Connection]:
         """Yield a configured WAL-mode async SQLite connection."""
         if str(self.db_path) != ":memory:":
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
+            if not self._schema_ready and (
+                not self.db_path.exists() or self.db_path.stat().st_size == 0
+            ):
+                await self.initialize()
         async with aiosqlite.connect(self.db_path) as conn:
             await configure_connection(conn)
+            self._schema_ready = True
             yield conn
 
 

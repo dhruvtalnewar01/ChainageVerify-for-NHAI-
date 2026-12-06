@@ -756,26 +756,48 @@ def _map_boq_header_cells(
     col_map: dict[str, int] = {}
     header_texts: dict[str, str] = {}
     amount_candidates: list[tuple[int, int, str]] = []
+    has_authoritative_ref = False
 
     for col_idx, text in enumerate(cells):
         if not text:
             continue
-        low = re.sub(r"\s+", " ", text.lower())
+        low = re.sub(r"\s+", " ", text.lower()).strip()
         field: str | None = None
-        if any(
+        is_sor_ref = any(
+            k in low
+            for k in (
+                "reference",
+                "sor ref",
+                "sor code",
+                "item code",
+                "boq ref",
+                "morth ref",
+                "spec ref",
+            )
+        ) or low.rstrip(".") in {"ref", "sor"}
+        is_serial_col = any(
             k in low
             for k in (
                 "item no",
-                "item code",
                 "sl. no",
                 "sl no",
                 "sr. no",
                 "sr no",
-                "boq ref",
                 "morth",
             )
-        ) or low in {"item", "sl.", "sr.", "no."}:
-            field = "item_code"
+        ) or low in {"item", "sl.", "sr.", "no."}
+
+        if is_sor_ref:
+            # Prefer explicit SoR / Reference column over plain Sr. No. serial numbers
+            col_map["item_code"] = col_idx
+            header_texts["item_code"] = text
+            has_authoritative_ref = True
+            continue
+        if is_serial_col:
+            if not has_authoritative_ref and "item_code" not in col_map:
+                col_map["item_code"] = col_idx
+                header_texts["item_code"] = text
+            continue
         elif any(
             k in low
             for k in (

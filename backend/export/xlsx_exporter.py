@@ -12,7 +12,20 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side  # type: 
 from openpyxl.utils import get_column_letter  # type: ignore[import-untyped]
 
 from backend.ingest.chainage import format_chainage
-from backend.rules.models import resolve_governing_irc_standard
+from backend.rules.models import (
+    clean_export_text,
+    format_irc_short,
+    format_terrain_display,
+    resolve_governing_irc_standard,
+)
+
+_SUITE_DISPLAY_LABELS: dict[str, str] = {
+    "CHAINAGE": "Suite A: Chainage",
+    "GEOMETRY": "Suite B: Geometry",
+    "RECONCILIATION": "Suite C: Reconciliation",
+    "PAVEMENT": "Suite D: Pavement",
+    "BOQ": "Suite E: BOQ",
+}
 
 _HEADER_FILL = PatternFill(start_color="0F172A", end_color="0F172A", fill_type="solid")
 _HEADER_FONT = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
@@ -68,8 +81,8 @@ def _format_sources(
         sp = provenance_by_id.get(pid)
         if sp is None:
             continue
-        fname = sp.get("file_name") or sp.get("file_id") or "source"
-        loc = sp.get("location_ref") or ""
+        fname = clean_export_text(str(sp.get("file_name") or sp.get("file_id") or "source"))
+        loc = clean_export_text(str(sp.get("location_ref") or ""))
         refs.append(f"{fname} [{loc}]")
     return "; ".join(refs) if refs else "N/A"
 
@@ -118,6 +131,8 @@ def export_findings_xlsx(
     findings: list[dict[str, Any]],
     provenance_by_id: dict[str, dict[str, Any]],
     include_unverified: bool = False,
+    total_package_cost_usd: float | None = None,
+    total_package_tokens: tuple[int, int] | None = None,
 ) -> bytes:
     """Generate a styled multi-sheet Technical Scrutiny Matrix ``.xlsx`` binary."""
     wb = openpyxl.Workbook()
@@ -137,22 +152,46 @@ def export_findings_xlsx(
     ws_sum["A1"].font = Font(name="Calibri", size=15, bold=True, color="0F172A")
     ws_sum.append([])
 
+    inc_tokens_in = int(audit_run.get("api_tokens_in", 0))
+    inc_tokens_out = int(audit_run.get("api_tokens_out", 0))
+    inc_cost = float(audit_run.get("estimated_cost_usd", 0.0))
+    pkg_cost = (
+        max(inc_cost, float(total_package_cost_usd))
+        if total_package_cost_usd is not None
+        else inc_cost
+    )
+    if total_package_tokens is not None:
+        pkg_in = max(inc_tokens_in, int(total_package_tokens[0]))
+        pkg_out = max(inc_tokens_out, int(total_package_tokens[1]))
+    else:
+        pkg_in, pkg_out = inc_tokens_in, inc_tokens_out
+    cache_note = (
+        " (cached spans reused)"
+        if (inc_tokens_in == 0 and inc_tokens_out == 0 and (pkg_in > 0 or pkg_out > 0))
+        else ""
+    )
+
     meta_rows: list[list[Any]] = [
-        ["Project Name", str(project.get("name", ""))],
+        ["Project Name", clean_export_text(str(project.get("name", "")))],
         ["Project ID", str(project.get("id", ""))],
-        ["Governing IRC Standard", governing_irc],
-        ["Terrain Class", str(project.get("terrain_class") or "PLAIN_ROLLING")],
+        ["Governing IRC Standard", format_irc_short(governing_irc)],
+        [
+            "Terrain Class",
+            format_terrain_display(str(project.get("terrain_class") or "PLAIN_ROLLING")),
+        ],
         ["Audit Run ID", str(audit_run.get("id", ""))],
         ["Audit Status", str(audit_run.get("status", ""))],
         ["Completed At (UTC)", str(audit_run.get("completed_at") or "")],
         [
-            "API Tokens (In / Out)",
-            (
-                f"{int(audit_run.get('api_tokens_in', 0)):,} / "
-                f"{int(audit_run.get('api_tokens_out', 0)):,}"
-            ),
+            "Audit Run API Tokens (In / Out)",
+            f"{inc_tokens_in:,} / {inc_tokens_out:,}{cache_note}",
         ],
-        ["Estimated LLM Cost (USD)", float(audit_run.get("estimated_cost_usd", 0.0))],
+        ["Audit Run Incremental Cost (USD)", inc_cost],
+        [
+            "Total Package API Tokens (incl. Cached Spans)",
+            f"{pkg_in:,} / {pkg_out:,}",
+        ],
+        ["Total Package LLM Cost (incl. Cached Spans, USD)", pkg_cost],
     ]
     for row in meta_rows:
         ws_sum.append(row)
@@ -163,7 +202,10 @@ def export_findings_xlsx(
         val_cell = ws_sum.cell(row=r_num, column=2)
         val_cell.font = _BODY_FONT
         val_cell.border = _THIN_BORDER
-        if row[0] == "Estimated LLM Cost (USD)":
+        if row[0] in (
+            "Audit Run Incremental Cost (USD)",
+            "Total Package LLM Cost (incl. Cached Spans, USD)",
+        ):
             val_cell.number_format = "$#,##0.0000"
 
     ws_sum.append([])
@@ -238,23 +280,24 @@ def export_findings_xlsx(
         prov_ids = _parse_prov_ids(f.get("provenance_ids_json"))
         ch_m = f.get("chainage_m")
         ch_str = format_chainage(float(ch_m)) if ch_m is not None else "Project-wide"
+        raw_suite = str(f.get("suite", ""))
         ver_rows.append(
             [
                 str(f.get("id", "")),
                 str(f.get("rule_id", "")),
-                str(f.get("suite", "")),
+                _SUITE_DISPLAY_LABELS.get(raw_suite, clean_export_text(raw_suite)),
                 str(f.get("severity", "")),
                 ch_str,
-                str(f.get("title", "")),
-                str(f.get("extracted_value_summary", "")),
-                str(f.get("expected_rule_summary", "")),
-                str(f.get("irc_clause_ref", "")),
-                str(f.get("observation_text", "")),
-                str(f.get("suggested_action", "")),
+                clean_export_text(str(f.get("title", ""))),
+                clean_export_text(str(f.get("extracted_value_summary", ""))),
+                clean_export_text(str(f.get("expected_rule_summary", ""))),
+                clean_export_text(str(f.get("irc_clause_ref", ""))),
+                clean_export_text(str(f.get("observation_text", ""))),
+                clean_export_text(str(f.get("suggested_action", ""))),
                 _format_sources(prov_ids, provenance_by_id),
                 str(f.get("review_status", "PENDING")),
                 str(f.get("officer_name") or ""),
-                str(f.get("officer_remark") or ""),
+                clean_export_text(str(f.get("officer_remark") or "")),
                 str(f.get("reviewed_at") or ""),
             ]
         )
@@ -278,17 +321,18 @@ def export_findings_xlsx(
         for f in quarantined:
             ch_m = f.get("chainage_m")
             ch_str = format_chainage(float(ch_m)) if ch_m is not None else "Project-wide"
+            raw_suite = str(f.get("suite", ""))
             quar_rows.append(
                 [
                     str(f.get("id", "")),
                     str(f.get("rule_id", "")),
-                    str(f.get("suite", "")),
+                    _SUITE_DISPLAY_LABELS.get(raw_suite, clean_export_text(raw_suite)),
                     str(f.get("severity", "")),
                     ch_str,
-                    str(f.get("title", "")),
-                    str(f.get("extracted_value_summary", "")),
-                    "Failed Deterministic Provenance Gate (provenance_verified=0)",
-                    str(f.get("observation_text", "")),
+                    clean_export_text(str(f.get("title", ""))),
+                    clean_export_text(str(f.get("extracted_value_summary", ""))),
+                    "Failed Deterministic Source Gate (provenance_verified=0)",
+                    clean_export_text(str(f.get("observation_text", ""))),
                 ]
             )
     elif quarantined:
@@ -322,16 +366,17 @@ def export_findings_xlsx(
     ]
     log_rows: list[list[Any]] = []
     for f in verified:
+        raw_suite = str(f.get("suite", ""))
         log_rows.append(
             [
                 str(f.get("id", "")),
                 str(f.get("rule_id", "")),
-                str(f.get("suite", "")),
+                _SUITE_DISPLAY_LABELS.get(raw_suite, clean_export_text(raw_suite)),
                 str(f.get("severity", "")),
-                str(f.get("title", "")),
+                clean_export_text(str(f.get("title", ""))),
                 str(f.get("review_status", "PENDING")),
                 str(f.get("officer_name") or ""),
-                str(f.get("officer_remark") or ""),
+                clean_export_text(str(f.get("officer_remark") or "")),
                 str(f.get("reviewed_at") or ""),
             ]
         )

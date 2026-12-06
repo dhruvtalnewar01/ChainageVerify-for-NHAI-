@@ -645,6 +645,12 @@ async def run_benchmark_for_project(
     eval_id = str(uuid.uuid4())
     created_at = datetime.now(UTC).isoformat()
 
+    # Keep benchmark ledger clean: retain latest run per (project_id, seed)
+    await conn.execute(
+        "DELETE FROM eval_runs WHERE project_id = ? AND seed = ?",
+        (project_id, seed),
+    )
+
     await conn.execute(
         """
         INSERT INTO eval_runs (

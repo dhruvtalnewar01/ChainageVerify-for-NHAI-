@@ -91,6 +91,19 @@ _MAT_QUALIFIER_RE = re.compile(
 )
 
 
+_FOOTPATH_SURFACING_RE = re.compile(
+    r"\b(?:footpath|paver\s*block|interlocking\s+(?:concrete\s+)?block|separator)\b",
+    re.I,
+)
+
+
+def _normalize_sor_item_code(code: str | None) -> str:
+    """Normalize SoR item/sub-item reference string for exact rate parity checks."""
+    if not code:
+        return ""
+    return re.sub(r"\s+", " ", code.strip().upper())
+
+
 def _normalize_unit(unit: str | None) -> str | None:
     if not unit:
         return None
@@ -542,6 +555,8 @@ def run_boq_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate]:
     for it in leaf_items:
         norm_u = units_by_id[it.id]
         if norm_u:
+            if _FOOTPATH_SURFACING_RE.search(it.description) and norm_u == "SQM":
+                continue
             for work_re, allowed_units, expected_label in _EXPECTED_WORK_UNITS:
                 if work_re.search(it.description) and norm_u not in allowed_units:
                     findings.append(
@@ -575,15 +590,16 @@ def run_boq_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate]:
         if len({it.sheet_name for it in group}) < 2:
             continue
 
-        # Group by canonical unit for rate consistency (BOQ-005)
-        by_unit: dict[str, list[BoqItemRecord]] = defaultdict(list)
+        # Group by (canonical_unit, SoR item code & sub-item) for rate consistency (BOQ-005)
+        by_unit_and_code: dict[tuple[str, str], list[BoqItemRecord]] = defaultdict(list)
         unit_entries: list[tuple[str, BoqItemRecord]] = []
         for it in group:
             u = units_by_id[it.id]
             if u:
                 unit_entries.append((u, it))
-                if it.rate is not None and it.rate > 0:
-                    by_unit[u].append(it)
+                norm_code = _normalize_sor_item_code(it.item_code)
+                if it.rate is not None and it.rate > 0 and norm_code:
+                    by_unit_and_code[(u, norm_code)].append(it)
 
         distinct_units = {u for u, _ in unit_entries}
         if len(distinct_units) >= 2:
@@ -615,7 +631,7 @@ def run_boq_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate]:
                 )
             )
 
-        for canon_u, rated_items in by_unit.items():
+        for (canon_u, sor_code), rated_items in by_unit_and_code.items():
             if len({it.sheet_name for it in rated_items}) < 2:
                 continue
             min_it = min(rated_items, key=lambda x: float(x.rate or 0.0))
@@ -636,18 +652,19 @@ def run_boq_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate]:
                         ),
                         chainage_m=None,
                         extracted_value_summary=(
-                            f"'{min_it.description[:45]}' ({canon_u}): "
+                            f"'{min_it.description[:45]}' [{sor_code}] ({canon_u}): "
                             f"Rs {min_it.rate:,.2f} ({min_it.sheet_name}!R{min_it.row_num}) vs "
                             f"Rs {max_it.rate:,.2f} ({max_it.sheet_name}!R{max_it.row_num})"
                         ),
                         expected_rule_summary=(
-                            "Same work item, grade, and unit should carry consistent SoR unit rate"
+                            "Same work item, SoR sub-item, grade, and unit should carry "
+                            "consistent SoR unit rate"
                         ),
                         irc_clause_ref="NHAI Cost Estimate / SoR Rate Consistency",
                         default_observation_text=(
-                            f"Identical item '{min_it.description}' ({canon_u}) is priced at "
-                            f"Rs {min_it.rate:,.2f} in '{min_it.sheet_name}' row {min_it.row_num} "
-                            f"vs Rs {max_it.rate:,.2f} in '{max_it.sheet_name}' "
+                            f"Identical item '{min_it.description}' (SoR {sor_code}, {canon_u}) "
+                            f"is priced at Rs {min_it.rate:,.2f} in '{min_it.sheet_name}' row "
+                            f"{min_it.row_num} vs Rs {max_it.rate:,.2f} in '{max_it.sheet_name}' "
                             f"row {max_it.row_num} ({rel_diff * 100:.1f}% variance)."
                         ),
                         default_suggested_action=(

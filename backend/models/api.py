@@ -310,6 +310,7 @@ class CorridorResponse(BaseModel):
 
     has_alignment: bool
     geodesic_length_m: float
+    start_chainage_m: float = 0.0
     points: list[CorridorPointDTO]
     segments: list[list[CorridorPointDTO]] = Field(default_factory=list)
     tcs_segments: list[CorridorTcsSegmentDTO] = Field(default_factory=list)

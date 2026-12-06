@@ -208,6 +208,7 @@ CREATE TABLE IF NOT EXISTS pavement_designs (
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     source_role TEXT NOT NULL,
     pavement_type TEXT NOT NULL DEFAULT 'UNSPECIFIED',
+    roadway_element TEXT NOT NULL DEFAULT 'MCW',
     chainage_system TEXT NOT NULL CHECK (chainage_system IN ('existing', 'design', 'unspecified')),
     start_ch_m REAL,
     end_ch_m REAL,

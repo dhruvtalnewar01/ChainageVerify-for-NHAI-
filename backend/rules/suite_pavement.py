@@ -10,6 +10,8 @@ from backend.rules.models import (
     PavementDesignRecord,
     TrafficSurveyRecord,
     VerificationBundle,
+    format_doc_role,
+    format_irc_short,
     load_irc_catalog,
 )
 
@@ -62,20 +64,52 @@ def _pavement_completeness(d: PavementDesignRecord) -> tuple[int, int, int]:
     return (layers, meta, flex_bonus)
 
 
+def _matches_pavement_type(d: PavementDesignRecord, target_type: str) -> bool:
+    up = d.pavement_type.upper()
+    if target_type == "FLEXIBLE":
+        if "FLEXIBLE" in up:
+            return True
+        return d.bc_mm is not None or d.dbm_mm is not None or d.wmm_mm is not None
+    if target_type == "RIGID":
+        if "RIGID" in up:
+            return True
+        return d.pqc_mm is not None or d.dlc_mm is not None
+    return True
+
+
 def _best_pavement_for_role(
     designs: tuple[PavementDesignRecord, ...],
     role: str,
+    *,
+    pavement_type: str | None = None,
+    roadway_element: str | None = "MCW",
 ) -> PavementDesignRecord | None:
-    role_rows = [d for d in designs if d.source_role == role]
+    role_rows = [
+        d
+        for d in designs
+        if d.source_role == role
+        and (
+            roadway_element is None
+            or d.roadway_element.upper() == roadway_element.upper()
+        )
+    ]
+    if pavement_type is not None:
+        role_rows = [d for d in role_rows if _matches_pavement_type(d, pavement_type)]
     if not role_rows:
         return None
     best = max(role_rows, key=_pavement_completeness)
+    all_role_mcw = [
+        d
+        for d in designs
+        if d.source_role == role
+        and (roadway_element is None or d.roadway_element.upper() == roadway_element.upper())
+    ]
     # Enrich missing design_life_years / design_msa from sibling rows in the same role
     life = best.design_life_years or next(
-        (d.design_life_years for d in role_rows if d.design_life_years is not None), None
+        (d.design_life_years for d in all_role_mcw if d.design_life_years is not None), None
     )
     msa = best.design_msa or next(
-        (d.design_msa for d in role_rows if d.design_msa is not None), None
+        (d.design_msa for d in all_role_mcw if d.design_msa is not None), None
     )
     if life != best.design_life_years or msa != best.design_msa:
         return PavementDesignRecord(
@@ -94,6 +128,7 @@ def _best_pavement_for_role(
             pqc_mm=best.pqc_mm,
             dlc_mm=best.dlc_mm,
             provenance_id=best.provenance_id,
+            roadway_element=best.roadway_element,
         )
     return best
 
@@ -101,11 +136,13 @@ def _best_pavement_for_role(
 def _select_primary_pavement(
     designs: tuple[PavementDesignRecord, ...],
 ) -> PavementDesignRecord | None:
+    mcw = tuple(d for d in designs if d.roadway_element.upper() != "SLIP_SERVICE_ROAD")
+    pool = mcw or designs
     for role in ("PAVEMENT_DESIGN", "DRAFT_DPR", "TCS_SCHEDULE", "TCS_DRAWING", "SCHEDULE_B"):
-        picked = _best_pavement_for_role(designs, role)
+        picked = _best_pavement_for_role(pool, role)
         if picked is not None:
             return picked
-    return designs[0] if designs else None
+    return pool[0] if pool else None
 
 
 def _select_primary_traffic(
@@ -149,7 +186,17 @@ def run_pavement_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate
     min_msa_nh = float(pav_cfg["min_design_msa_nh"])
     tol_mm = float(pav_cfg["layer_tolerance_mm"])
 
-    primary_pav = _select_primary_pavement(bundle.pavement_designs)
+    mcw_designs = tuple(
+        d
+        for d in bundle.pavement_designs
+        if d.roadway_element.upper() != "SLIP_SERVICE_ROAD"
+        and not (
+            ("service road" in d.pavement_type.lower() or "slip road" in d.pavement_type.lower())
+            and "main" not in d.pavement_type.lower()
+        )
+    )
+    irc_label = format_irc_short(bundle.irc_standard)
+    primary_pav = _select_primary_pavement(mcw_designs)
     traffic = _select_primary_traffic(bundle.traffic_surveys)
 
     # 1. Traffic Survey MSA vs Pavement Design MSA
@@ -239,14 +286,14 @@ def run_pavement_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate
                 title="Design Traffic Loading Below IRC Minimum MSA",
                 chainage_m=None,
                 extracted_value_summary=f"Design traffic={governing_msa:.1f} MSA",
-                expected_rule_summary=(
-                    f"Minimum design traffic >= {min_msa_nh:.0f} MSA under {bundle.irc_standard}"
-                ),
-                irc_clause_ref=pav_clause,
-                default_observation_text=(
-                    f"Adopted design traffic ({governing_msa:.1f} MSA) is below the "
-                    f"{bundle.irc_standard} minimum of {min_msa_nh:.0f} MSA."
-                ),
+                    expected_rule_summary=(
+                        f"Minimum design traffic >= {min_msa_nh:.0f} MSA under {irc_label}"
+                    ),
+                    irc_clause_ref=pav_clause,
+                    default_observation_text=(
+                        f"Adopted design traffic ({governing_msa:.1f} MSA) is below the "
+                        f"{irc_label} minimum of {min_msa_nh:.0f} MSA."
+                    ),
                 default_suggested_action=f"Adopt minimum design traffic of {min_msa_nh:.0f} MSA.",
                 provenance_ids=(msa_prov,),
             )
@@ -271,12 +318,12 @@ def run_pavement_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate
                         f"({primary_pav.pavement_type})"
                     ),
                     expected_rule_summary=(
-                        f"Minimum design life >= {req_life:.0f} years ({bundle.irc_standard})"
+                        f"Minimum design life >= {req_life:.0f} years ({irc_label})"
                     ),
                     irc_clause_ref=pav_clause,
                     default_observation_text=(
                         f"Pavement design adopts {primary_pav.design_life_years:.0f}-year life, "
-                        f"below the {bundle.irc_standard} minimum of {req_life:.0f} years."
+                        f"below the {irc_label} minimum of {req_life:.0f} years."
                     ),
                     default_suggested_action=(
                         f"Revise pavement thickness design for a {req_life:.0f}-year design life."
@@ -312,7 +359,7 @@ def run_pavement_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate
                             irc_clause_ref=pav_clause,
                             default_observation_text=(
                                 f"Rigid pavement {_LAYER_LABELS[layer_attr]} ({actual:.0f} mm) "
-                                f"is below {bundle.irc_standard} minimum ({req_mm:.0f} mm)."
+                                f"is below {irc_label} minimum ({req_mm:.0f} mm)."
                             ),
                             default_suggested_action=(
                                 f"Increase {_LAYER_LABELS[layer_attr]} to >= {req_mm:.0f} mm."
@@ -360,68 +407,88 @@ def run_pavement_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate
                     )
 
     # 4. Pavement Design vs TCS cross-section layer thickness match (±5 mm)
-    rep = _best_pavement_for_role(bundle.pavement_designs, "PAVEMENT_DESIGN")
+    # Compare Main Carriageway (MCW) layers strictly against MCW layers of the same pavement type
+    # (never compare Main Carriageway Rigid PQC=300 mm against Slip/Service Road PQC=230 mm).
+    rep_pairs: list[tuple[str, PavementDesignRecord]] = []
+    for ptype in ("FLEXIBLE", "RIGID"):
+        typed_rep = _best_pavement_for_role(mcw_designs, "PAVEMENT_DESIGN", pavement_type=ptype)
+        if typed_rep is not None:
+            rep_pairs.append((ptype, typed_rep))
+    if not rep_pairs:
+        fallback_rep = _best_pavement_for_role(mcw_designs, "PAVEMENT_DESIGN")
+        if fallback_rep is not None:
+            rep_pairs.append((fallback_rep.pavement_type.upper(), fallback_rep))
+
     tcs_designs = [
-        d for d in bundle.pavement_designs if d.source_role in ("TCS_SCHEDULE", "TCS_DRAWING")
+        d for d in mcw_designs if d.source_role in ("TCS_SCHEDULE", "TCS_DRAWING")
     ]
-    if rep is not None and tcs_designs:
-        seen_tcs_crusts: set[
-            tuple[
-                str,
-                float | None,
-                float | None,
-                float | None,
-                float | None,
-                float | None,
-                float | None,
-            ]
-        ] = set()
-        for tcs_pav in tcs_designs:
-            crust_sig = (
-                tcs_pav.source_role,
-                tcs_pav.bc_mm,
-                tcs_pav.dbm_mm,
-                tcs_pav.wmm_mm,
-                tcs_pav.gsb_mm,
-                tcs_pav.pqc_mm,
-                tcs_pav.dlc_mm,
-            )
-            if crust_sig in seen_tcs_crusts:
-                continue
-            seen_tcs_crusts.add(crust_sig)
-            for layer_attr, label in _LAYER_LABELS.items():
-                rep_mm = getattr(rep, layer_attr)
-                tcs_mm = getattr(tcs_pav, layer_attr)
-                if rep_mm is None or tcs_mm is None:
+    if rep_pairs and tcs_designs:
+        seen_tcs_crusts: set[tuple[Any, ...]] = set()
+        for rep_ptype, rep in rep_pairs:
+            allowed_attrs: tuple[str, ...]
+            if rep_ptype == "FLEXIBLE":
+                allowed_attrs = ("bc_mm", "dbm_mm", "wmm_mm", "gsb_mm")
+            elif rep_ptype == "RIGID":
+                allowed_attrs = ("pqc_mm", "dlc_mm", "gsb_mm")
+            else:
+                allowed_attrs = tuple(_LAYER_LABELS.keys())
+
+            for tcs_pav in tcs_designs:
+                tcs_up = tcs_pav.pavement_type.upper()
+                if rep_ptype == "FLEXIBLE" and tcs_up == "RIGID":
                     continue
-                diff = abs(tcs_mm - rep_mm)
-                if diff > tol_mm:
-                    findings.append(
-                        AuditFindingCandidate(
-                            rule_id="PAV-004",
-                            suite="PAVEMENT",
-                            severity="CRITICAL" if diff > 15.0 else "MAJOR",
-                            title=f"Pavement Design vs TCS Thickness Mismatch ({label})",
-                            chainage_m=tcs_pav.start_ch_m,
-                            extracted_value_summary=(
-                                f"Pavement Report {label}={rep_mm:.0f} mm vs "
-                                f"{tcs_pav.source_role}={tcs_mm:.0f} mm"
-                            ),
-                            expected_rule_summary=(
-                                f"TCS and Pavement thickness must match within +/-{tol_mm:.0f} mm"
-                            ),
-                            irc_clause_ref=f"{pav_clause} / TCS Schedule",
-                            default_observation_text=(
-                                f"{label} thickness differs by {diff:.0f} mm between Pavement "
-                                f"Design Report ({rep_mm:.0f} mm) and {tcs_pav.source_role} "
-                                f"({tcs_mm:.0f} mm)."
-                            ),
-                            default_suggested_action=(
-                                f"Synchronize {label} thickness across Pavement Report and TCS."
-                            ),
-                            provenance_ids=(rep.provenance_id, tcs_pav.provenance_id),
+                if rep_ptype == "RIGID" and tcs_up == "FLEXIBLE":
+                    continue
+
+                crust_sig = (
+                    rep_ptype,
+                    tcs_pav.source_role,
+                    tcs_pav.bc_mm,
+                    tcs_pav.dbm_mm,
+                    tcs_pav.wmm_mm,
+                    tcs_pav.gsb_mm,
+                    tcs_pav.pqc_mm,
+                    tcs_pav.dlc_mm,
+                )
+                if crust_sig in seen_tcs_crusts:
+                    continue
+                seen_tcs_crusts.add(crust_sig)
+                tcs_label = format_doc_role(tcs_pav.source_role)
+                for layer_attr in allowed_attrs:
+                    label = _LAYER_LABELS[layer_attr]
+                    rep_mm = getattr(rep, layer_attr)
+                    tcs_mm = getattr(tcs_pav, layer_attr)
+                    if rep_mm is None or tcs_mm is None:
+                        continue
+                    diff = abs(tcs_mm - rep_mm)
+                    if diff > tol_mm:
+                        findings.append(
+                            AuditFindingCandidate(
+                                rule_id="PAV-004",
+                                suite="PAVEMENT",
+                                severity="CRITICAL" if diff > 15.0 else "MAJOR",
+                                title=f"Pavement Design vs TCS Thickness Mismatch ({label})",
+                                chainage_m=tcs_pav.start_ch_m,
+                                extracted_value_summary=(
+                                    f"Pavement Report {label}={rep_mm:.0f} mm vs "
+                                    f"{tcs_label}={tcs_mm:.0f} mm"
+                                ),
+                                expected_rule_summary=(
+                                    "TCS and Pavement thickness must match within "
+                                    f"+/-{tol_mm:.0f} mm"
+                                ),
+                                irc_clause_ref=f"{pav_clause} / TCS Schedule",
+                                default_observation_text=(
+                                    f"{label} thickness differs by {diff:.0f} mm between Pavement "
+                                    f"Design Report ({rep_mm:.0f} mm) and {tcs_label} "
+                                    f"({tcs_mm:.0f} mm)."
+                                ),
+                                default_suggested_action=(
+                                    f"Synchronize {label} thickness across Pavement Report and TCS."
+                                ),
+                                provenance_ids=(rep.provenance_id, tcs_pav.provenance_id),
+                            )
                         )
-                    )
 
     # 5. Designed pavement layers present in Cost Estimate BOQ
     leaf_boq = [item for item in bundle.boq_items if item.is_subtotal == 0]
@@ -465,7 +532,7 @@ def run_pavement_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate
                 )
 
     # 6. Schedule B Contractual Pavement Mandate vs DPR / Pavement Design / TCS (PAV-002)
-    sb_designs = [d for d in bundle.pavement_designs if d.source_role == "SCHEDULE_B"]
+    sb_designs = [d for d in mcw_designs if d.source_role == "SCHEDULE_B"]
     if sb_designs:
         sb_msa_rows = [d for d in sb_designs if d.design_msa is not None]
         if sb_msa_rows:
@@ -477,6 +544,7 @@ def run_pavement_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate
                 and primary_pav.design_msa is not None
                 and primary_pav.design_msa < (sb_msa_ref.design_msa - 0.5)
             ):
+                prim_role_label = format_doc_role(primary_pav.source_role)
                 findings.append(
                     AuditFindingCandidate(
                         rule_id="PAV-002",
@@ -485,16 +553,16 @@ def run_pavement_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate
                         title="Pavement Design MSA Below Contractual Schedule B Mandate",
                         chainage_m=None,
                         extracted_value_summary=(
-                            f"{primary_pav.source_role}={primary_pav.design_msa:.1f} MSA vs "
+                            f"{prim_role_label}={primary_pav.design_msa:.1f} MSA vs "
                             f"Schedule B minimum={sb_msa_ref.design_msa:.1f} MSA"
                         ),
                         expected_rule_summary=(
                             f"Design traffic >= {sb_msa_ref.design_msa:.0f} MSA "
                             "per Schedule B Clause 5.2.2"
                         ),
-                        irc_clause_ref=f"{bundle.irc_standard} / Schedule B Clause 5.2.2",
+                        irc_clause_ref=f"{irc_label} / Schedule B Clause 5.2.2",
                         default_observation_text=(
-                            f"{primary_pav.source_role} specifies design traffic of "
+                            f"{prim_role_label} specifies design traffic of "
                             f"{primary_pav.design_msa:.1f} MSA, below the Schedule B Clause 5.2.2 "
                             f"minimum mandate of {sb_msa_ref.design_msa:.0f} MSA."
                         ),
@@ -507,74 +575,72 @@ def run_pavement_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate
                     )
                 )
 
-        # Compare Schedule B minimum crust thicknesses against Pavement Design / DPR / TCS rows
-        seen_sb_breach: set[tuple[str, str]] = set()
+        # Compare Schedule B MCW minimum crust against MCW Pavement Design / DPR / TCS
+        # strictly separated into Flexible MCW vs Rigid MCW (PQC/DLC/GSB>=300).
+        seen_sb_breach: set[tuple[str, str, str]] = set()
         for sb_row in sb_designs:
             sb_up = sb_row.pavement_type.upper()
             sb_is_rigid = "RIGID" in sb_up and "FLEXIBLE" not in sb_up
             sb_is_flex = "FLEXIBLE" in sb_up and "RIGID" not in sb_up
-            for other in bundle.pavement_designs:
+            sb_kind = "RIGID" if sb_is_rigid else "FLEXIBLE"
+            check_attrs = (
+                ("pqc_mm", "dlc_mm", "gsb_mm")
+                if sb_is_rigid
+                else ("bc_mm", "dbm_mm", "wmm_mm", "gsb_mm")
+            )
+            for other in mcw_designs:
                 if other.source_role == "SCHEDULE_B":
                     continue
-                other_low = other.pavement_type.lower()
-                if "service road" in other_low and "main" not in other_low:
-                    continue
                 other_up = other.pavement_type.upper()
-                other_has_flex = (
-                    "FLEXIBLE" in other_up
-                    or other.bc_mm is not None
-                    or other.dbm_mm is not None
+                other_is_flex = "FLEXIBLE" in other_up or (
+                    (other.bc_mm is not None or other.dbm_mm is not None)
+                    and "RIGID" not in other_up
                 )
-                other_has_rigid = (
-                    "RIGID" in other_up
-                    or other.pqc_mm is not None
-                    or other.dlc_mm is not None
+                other_is_rigid = "RIGID" in other_up or (
+                    (other.pqc_mm is not None or other.dlc_mm is not None)
+                    and "FLEXIBLE" not in other_up
                 )
-                if sb_is_flex and not other_has_flex:
+                if sb_is_flex and not other_is_flex:
                     continue
-                if sb_is_rigid and not other_has_rigid:
+                if sb_is_rigid and not other_is_rigid:
                     continue
-                for layer_attr in ("bc_mm", "dbm_mm", "wmm_mm", "gsb_mm", "pqc_mm", "dlc_mm"):
-                    # Keep Schedule B Rigid GSB (300mm) separate from Flexible GSB (200mm)
-                    if (
-                        sb_is_rigid
-                        and layer_attr == "gsb_mm"
-                        and (other.bc_mm is not None or other.dbm_mm is not None)
-                    ):
-                        continue
+                other_role_label = format_doc_role(other.source_role)
+                for layer_attr in check_attrs:
                     sb_req = getattr(sb_row, layer_attr)
                     act_val = getattr(other, layer_attr)
                     if sb_req is None or act_val is None:
                         continue
                     if act_val < (sb_req - 0.5):
-                        breach_key = (other.source_role, layer_attr)
+                        breach_key = (other.source_role, sb_kind, layer_attr)
                         if breach_key in seen_sb_breach:
                             continue
                         seen_sb_breach.add(breach_key)
                         deficit = sb_req - act_val
+                        elem_tag = "Rigid MCW" if sb_is_rigid else "Flexible MCW"
                         findings.append(
                             AuditFindingCandidate(
                                 rule_id="PAV-002",
                                 suite="PAVEMENT",
                                 severity="CRITICAL" if deficit >= 10.0 else "MAJOR",
                                 title=(
-                                    f"Contractual Crust Deficit ({_LAYER_LABELS[layer_attr]} in "
-                                    f"{other.source_role})"
+                                    f"Contractual Crust Deficit ({_LAYER_LABELS[layer_attr]}, "
+                                    f"{elem_tag} in {other_role_label})"
                                 ),
                                 chainage_m=other.start_ch_m,
                                 extracted_value_summary=(
-                                    f"{other.source_role} {layer_attr}={act_val:.0f} mm vs "
-                                    f"Schedule B min={sb_req:.0f} mm"
+                                    f"{other_role_label} ({elem_tag}) {layer_attr}="
+                                    f"{act_val:.0f} mm vs Schedule B min={sb_req:.0f} mm"
                                 ),
                                 expected_rule_summary=(
-                                    f"Schedule B Clause 5.3 minimum {_LAYER_LABELS[layer_attr]} "
-                                    f">= {sb_req:.0f} mm"
+                                    f"Schedule B Clause 5.3 minimum {elem_tag} "
+                                    f"{_LAYER_LABELS[layer_attr]} >= {sb_req:.0f} mm"
                                 ),
-                                irc_clause_ref=f"{bundle.irc_standard} / Schedule B Clause 5.3",
+                                irc_clause_ref=f"{irc_label} / Schedule B Clause 5.3",
                                 default_observation_text=(
-                                    f"{other.source_role} provides {_LAYER_LABELS[layer_attr]} "
-                                    f"thickness of {act_val:.0f} mm, falling below Schedule B "
-                                    f"Clause 5.3 contractual minimum of {sb_req:.0f} mm."
+                                    f"{other_role_label} ({elem_tag}) provides "
+                                    f"{_LAYER_LABELS[layer_attr]} thickness of {act_val:.0f} mm, "
+                                    f"falling below Schedule B Clause 5.3 contractual minimum of "
+                                    f"{sb_req:.0f} mm."
                                 ),
                                 default_suggested_action=(
                                     f"Upgrade {_LAYER_LABELS[layer_attr]} to >= {sb_req:.0f} mm "

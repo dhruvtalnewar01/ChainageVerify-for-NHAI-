@@ -203,8 +203,19 @@ function WorkbenchContent() {
         force_reextract: forceReextract,
         enable_cad_tile_sniper: true,
       });
-      setActiveRunId(res.audit_run_id);
+      if (res.status === "QUEUED" || res.status === "RUNNING") {
+        setActiveRunId(res.audit_run_id);
+      } else {
+        setActiveRunId(null);
+      }
       await refreshProject();
+      if (res.status === "FAILED") {
+        setActionError(
+          new Error(
+            "Verification pipeline reported a failure. Inspect latest run details and retry."
+          )
+        );
+      }
     } catch (err) {
       setActionError(err);
     } finally {

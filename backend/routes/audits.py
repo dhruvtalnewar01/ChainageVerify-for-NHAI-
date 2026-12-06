@@ -349,6 +349,28 @@ async def trigger_audit(
         )
         await conn.commit()
 
+    if settings.is_serverless:
+        await _execute_audit_pipeline(
+            db=db,
+            broker=broker,
+            settings=settings,
+            llm_client=llm_client,
+            project_id=project_id,
+            run_id=run_id,
+            force_reextract=payload.force_reextract,
+            enable_cad_tile_sniper=payload.enable_cad_tile_sniper,
+        )
+        final_status: str = "COMPLETED"
+        async with db.connection() as conn:
+            async with conn.execute(
+                "SELECT status FROM audit_runs WHERE id = ?",
+                (run_id,),
+            ) as cur:
+                st_row = await cur.fetchone()
+            if st_row is not None:
+                final_status = str(st_row["status"])
+        return TriggerAuditResponse(audit_run_id=run_id, status=final_status)  # type: ignore[arg-type]
+
     task = asyncio.create_task(
         _execute_audit_pipeline(
             db=db,
@@ -837,6 +859,7 @@ async def get_project_corridor(project_id: str, request: Request) -> CorridorRes
     return CorridorResponse(
         has_alignment=True,
         geodesic_length_m=geodesic_len,
+        start_chainage_m=base_ch_m,
         points=points,
         segments=segments,
         tcs_segments=tcs_dtos,
