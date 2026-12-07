@@ -4,6 +4,8 @@
 !.env.*.example
 data/
 data_e2e_tmp/
+submission_staging/
+*.zip
 *.db
 *.db-shm
 *.db-wal

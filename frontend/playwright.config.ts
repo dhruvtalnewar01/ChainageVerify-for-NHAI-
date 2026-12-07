@@ -26,9 +26,8 @@ export default defineConfig({
         viewport: { width: 1440, height: 900 },
         launchOptions: {
           args: [
-            "--use-gl=angle",
-            "--use-angle=swiftshader",
             "--enable-webgl",
+            "--enable-unsafe-swiftshader",
             "--ignore-gpu-blocklist",
           ],
         },

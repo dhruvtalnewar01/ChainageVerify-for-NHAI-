@@ -6,9 +6,11 @@
 frontend/.env.local
 frontend/.env*.local
 
-# Confidential project data, SQLite databases & generated page crops
+# Confidential project data, SQLite databases, staging bundles & page crops
 data/
 data_e2e_tmp/
+submission_staging/
+*.zip
 *.db
 *.db-shm
 *.db-wal

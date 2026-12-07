@@ -58,7 +58,7 @@ Manual appraisal is sample-based by necessity—checking 100+ horizontal curves,
 ### Key USPs
 
 - **Strict Main-Carriageway & Clause Gating:** Automatically distinguishes main carriageway TCS tables from slip/service roads, lined drains, and work-zone traffic schemes—preventing hundreds of false-positive overlap alerts while catching real cross-document TCS drift (`CHN-006`).
-- **Schedule D Speed-Zone Aware Geometry Audit (`GEO-001`..`005`):** Parses Annexure speed-deviation stretches (e.g., 80 km/h terrain segments within a 100 km/h highway) so curves inside sanctioned stretches are graded against the exact governing IRC threshold instead of raising false positives.
+- **Schedule D Speed-Zone Aware Geometry Audit (`GEO-001`..`005`):** Parses Annexure speed-deviation stretches (e.g., 80 kmph terrain segments within a 100 kmph highway) so curves inside sanctioned stretches are graded against the exact governing IRC threshold instead of raising false positives.
 - **Piecewise Dual-Axis Chainage Interpolation:** Maps `Existing` chainages (`Schedule A`) to `Design` chainages (`Schedule B` / `Curve Reports`) via piecewise linear interpolation (`chainage.py`), accounting for realignment shifts and bypass equations.
 - **Dual-Mode Indian Highway Excel Auditing:** Evaluates workbooks under both formula view (`data_only=False`) and cached value view (`data_only=True`), detects Lakh/Crore header scaling across sheets, isolates `SUM`/`SUBTOTAL` recap rows to avoid double counting, checks concrete grade parity, and flags cross-sheet BOQ copy-paste cloning (`BOQ-003B`).
 - **Zero-Path-Leak & Privacy-Safe Operations:** Masks local workstation paths on screen (`Local DPR Package`), passes `store=False` on all structured API calls, and keeps raw project packages and SQLite stores out of client bundles.
@@ -134,7 +134,7 @@ All rules live under `backend/rules/` and map directly to IRC/MoRTH clauses defi
 
 ## Prototype Walkthrough
 
-Captured directly from the live **NH-753B Netrang–Sagbara DPR** package (`15` deliverables · `680.69 MB` · `56.233 km` alignment · `35` source-verified scrutiny observations: `10 CRITICAL`, `13 MAJOR`, `3 MINOR`, `9 ADVISORY`, with `3` quarantined):
+Captured directly from the live **NH-753B Netrang–Sagbara DPR** package (`15` deliverables · `680.69 MB` · `56.233 km` alignment · `35` source-verified scrutiny observations: `9 CRITICAL`, `14 MAJOR`, `3 MINOR`, `9 ADVISORY`, with `2` quarantined with explicit anti-contradiction gate reasons):
 
 | Workspace & Package Intake (`/`) | Scrutiny Workbench (`/projects/[id]`) |
 | :---: | :---: |
@@ -272,7 +272,7 @@ npx playwright test --reporter=list
 ```
 
 Latest verified test results:
-- **Backend:** `87 passed` (`pytest`), `0 errors` (`mypy --strict` across 46 source files), clean `ruff check`.
+- **Backend:** `91 passed` (`pytest`), `0 errors` (`mypy --strict` across 46 source files), clean `ruff check`.
 - **Frontend:** TypeScript, ESLint, Next.js production build, and `4` Playwright end-to-end flows passing.
 
 ---
