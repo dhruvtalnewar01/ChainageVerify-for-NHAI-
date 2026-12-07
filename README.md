@@ -12,6 +12,9 @@
 ![Three.js](https://img.shields.io/badge/Three.js-3D%20Corridor-155E75?style=flat-square&logo=threedotjs&logoColor=FFFFFF)
 ![SQLite WAL](https://img.shields.io/badge/SQLite-WAL%20Mode-16654A?style=flat-square&logo=sqlite&logoColor=FFFFFF)
 ![Vercel Ready](https://img.shields.io/badge/Frontend-Vercel%20Ready-08131F?style=flat-square&logo=vercel&logoColor=FFFFFF)
+[![Demo Video](https://img.shields.io/badge/Demo%20Video-YouTube-B91C1C?style=flat-square&logo=youtube&logoColor=FFFFFF)](https://www.youtube.com/watch?v=fsf0jTYlxmc&t=2s)
+
+**Prototype Demo Video:** [Watch the Full Walkthrough on YouTube](https://www.youtube.com/watch?v=fsf0jTYlxmc&t=2s)
 
 [The Problem](#the-problem) · [The Solution](#the-solution) · [Live 3D Corridor](#interactive-3d-corridor-twin) · [Core USPs](#what-sets-chainageverify-apart) · [Architecture](#system-architecture) · [Walkthrough](#prototype-walkthrough) · [Vercel & Local Setup](#deployment--local-setup)
 
