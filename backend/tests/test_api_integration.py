@@ -334,6 +334,10 @@ async def test_full_api_lifecycle_and_error_contracts(tmp_path: Path) -> None:
         assert (
             "spreadsheetml.sheet" in xlsx_res.headers["content-type"]
         )
+        assert (
+            'filename="ChainageVerify_NH48_Observation_Matrix.xlsx"'
+            in xlsx_res.headers["content-disposition"]
+        )
         xlsx_out = tmp_path / "exported.xlsx"
         xlsx_out.write_bytes(xlsx_res.content)
         wb_exp = openpyxl.load_workbook(xlsx_out)
@@ -351,6 +355,10 @@ async def test_full_api_lifecycle_and_error_contracts(tmp_path: Path) -> None:
         pdf_res = await client.get(f"/api/v1/projects/{proj_id}/export?format=pdf")
         assert pdf_res.status_code == 200
         assert pdf_res.headers["content-type"].startswith("application/pdf")
+        assert (
+            'filename="ChainageVerify_NH48_Scrutiny_Report.pdf"'
+            in pdf_res.headers["content-disposition"]
+        )
         assert pdf_res.content.startswith(b"%PDF-")
 
         # 13. Fault-Injection Benchmarks POST & GET

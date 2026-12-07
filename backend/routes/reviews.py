@@ -65,6 +65,21 @@ async def update_finding_review(
         return row_to_finding_dto(updated)
 
 
+def _build_executive_export_stem(project_name: str | None, project_id: str) -> str:
+    """Build a crisp executive export stem such as ``ChainageVerify_NH753B``."""
+    raw_name = (project_name or "").strip()
+    if raw_name:
+        nh_match = re.search(r"\b(NH[-\s]*\d+[A-Za-z]?)\b", raw_name, re.IGNORECASE)
+        if nh_match:
+            code = re.sub(r"[-\s]+", "", nh_match.group(1)).upper()
+            return f"ChainageVerify_{code}"
+        slug = re.sub(r"[^A-Za-z0-9]+", "_", raw_name).strip("_")[:36]
+        if slug:
+            return f"ChainageVerify_{slug}"
+    fallback = re.sub(r"[^A-Za-z0-9._-]", "_", project_id) or "project"
+    return f"ChainageVerify_{fallback}"
+
+
 @router.get("/api/v1/projects/{project_id}/export")
 async def export_scrutiny_report(
     project_id: str,
@@ -151,7 +166,10 @@ async def export_scrutiny_report(
         else (inc_in, inc_out)
     )
 
-    safe_project_slug = re.sub(r"[^A-Za-z0-9._-]", "_", project_id) or "project"
+    exec_stem = _build_executive_export_stem(
+        str(proj_dict["name"]) if proj_dict.get("name") is not None else None,
+        project_id,
+    )
 
     if format == "xlsx":
         xlsx_bytes = export_findings_xlsx(
@@ -168,7 +186,7 @@ async def export_scrutiny_report(
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             headers={
                 "Content-Disposition": (
-                    f'attachment; filename="chainageverify_{safe_project_slug}.xlsx"'
+                    f'attachment; filename="{exec_stem}_Observation_Matrix.xlsx"'
                 )
             },
         )
@@ -238,7 +256,7 @@ async def export_scrutiny_report(
         media_type="application/pdf",
         headers={
             "Content-Disposition": (
-                f'attachment; filename="chainageverify_{safe_project_slug}.pdf"'
+                f'attachment; filename="{exec_stem}_Scrutiny_Report.pdf"'
             )
         },
     )

@@ -327,11 +327,17 @@ export async function downloadScrutinyExport(
     throw await parseErrorResponse(response);
   }
 
+  const cd = response.headers.get("content-disposition") ?? "";
+  const fnMatch = cd.match(/filename\*?=(?:UTF-8'')?"?([^";\r\n]+)"?/i);
+  const downloadName =
+    (fnMatch && fnMatch[1]?.trim()) ||
+    `ChainageVerify_${projectId}_${format === "pdf" ? "Scrutiny_Report" : "Observation_Matrix"}.${format}`;
+
   const blob = await response.blob();
   const objectUrl = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = objectUrl;
-  anchor.download = `chainageverify_${projectId}.${format}`;
+  anchor.download = downloadName;
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();

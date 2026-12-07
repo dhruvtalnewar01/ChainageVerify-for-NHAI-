@@ -14,8 +14,10 @@ from reportlab.lib import colors  # type: ignore[import-untyped]
 from reportlab.lib.pagesizes import A4  # type: ignore[import-untyped]
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet  # type: ignore[import-untyped]
 from reportlab.lib.units import mm  # type: ignore[import-untyped]
+from reportlab.pdfgen import canvas as pdfgen_canvas  # type: ignore[import-untyped]
 from reportlab.platypus import (  # type: ignore[import-untyped]
     Image,
+    KeepTogether,
     Paragraph,
     SimpleDocTemplate,
     Spacer,
@@ -92,6 +94,81 @@ def _scaled_image_flowable(img_path: Path, max_w_pt: float, max_h_pt: float) -> 
         return None
 
 
+class _NumberedFooterCanvas(pdfgen_canvas.Canvas):  # type: ignore[misc]
+    """Two-pass ReportLab canvas drawing crisp 'Page X of Y' NHAI footers."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._saved_page_states: list[dict[str, Any]] = []
+
+    def showPage(self) -> None:
+        self._saved_page_states.append(dict(self.__dict__))
+        self._startPage()
+
+    def save(self) -> None:
+        total_pages = len(self._saved_page_states)
+        for state in self._saved_page_states:
+            self.__dict__.update(state)
+            self._draw_footer(total_pages)
+            super().showPage()
+        super().save()
+
+    def _draw_footer(self, total_pages: int) -> None:
+        page_width, _ = A4
+        page_num = self._pageNumber
+        self.saveState()
+        self.setStrokeColor(colors.HexColor("#CBD5E1"))
+        self.setLineWidth(0.5)
+        self.line(16 * mm, 12.5 * mm, page_width - 16 * mm, 12.5 * mm)
+        self.setFont("Helvetica", 7.5)
+        self.setFillColor(colors.HexColor("#475569"))
+        footer_text = (
+            f"ChainageVerify Technical Scrutiny Appraisal Report | "
+            f"Page {page_num} of {total_pages} | "
+            f"Machine-Generated Findings Marked for NHAI Officer Review"
+        )
+        self.drawCentredString(page_width / 2.0, 8.2 * mm, footer_text)
+        self.restoreState()
+
+
+def _resolve_crop_label(
+    crop_path: Path,
+    prov_ids: list[str],
+    provenance_by_id: dict[str, dict[str, Any]],
+) -> str:
+    """Resolve human-readable PDF file and page label for an evidence crop image."""
+    stem = crop_path.stem
+    target_fid: str | None = None
+    target_pg: int | None = None
+    if "_p" in stem:
+        prefix, pg_str = stem.rsplit("_p", 1)
+        if pg_str.isdigit():
+            target_fid = prefix
+            target_pg = int(pg_str)
+
+    for pid in prov_ids:
+        sp = provenance_by_id.get(pid)
+        if sp is None:
+            continue
+        sp_fid = str(sp.get("file_id") or "")
+        sp_pg = sp.get("page_num")
+        if target_fid is not None and sp_fid and sp_fid == target_fid and sp_pg == target_pg:
+            fname = clean_export_text(str(sp.get("file_name") or sp_fid))
+            return f"{fname}, Page {target_pg}"
+
+    for pid in prov_ids:
+        sp = provenance_by_id.get(pid)
+        if sp is None:
+            continue
+        if target_pg is not None and sp.get("page_num") == target_pg:
+            fname = clean_export_text(str(sp.get("file_name") or sp.get("file_id") or "Document"))
+            return f"{fname}, Page {target_pg}"
+
+    if target_pg is not None:
+        return f"Document Page {target_pg}"
+    return clean_export_text(crop_path.name)
+
+
 def export_findings_pdf(
     project: dict[str, Any],
     audit_run: dict[str, Any],
@@ -100,7 +177,7 @@ def export_findings_pdf(
     crop_paths_by_finding: dict[str, list[Path]] | None = None,
     include_unverified: bool = False,
 ) -> bytes:
-    """Generate a formatted ReportLab PDF Scrutiny Report with embedded evidence crops."""
+    """Generate a formatted ReportLab PDF Scrutiny Report with indexed evidence exhibits."""
     buf = io.BytesIO()
     doc = SimpleDocTemplate(
         buf,
@@ -108,7 +185,7 @@ def export_findings_pdf(
         leftMargin=16 * mm,
         rightMargin=16 * mm,
         topMargin=16 * mm,
-        bottomMargin=16 * mm,
+        bottomMargin=18 * mm,
         title="ChainageVerify Technical Scrutiny Report",
     )
 
@@ -207,7 +284,7 @@ def export_findings_pdf(
             "ADVISORY",
             "Verified Total",
             "Quarantined",
-            "Accepted / Reviewed",
+            "Officer Reviewed",
         ],
         [
             str(sev_counts.get("CRITICAL", 0)),
@@ -216,11 +293,11 @@ def export_findings_pdf(
             str(sev_counts.get("ADVISORY", 0)),
             str(len(verified)),
             str(len(quarantined)),
-            f"{disp_counts.get('ACCEPTED', 0)} / {reviewed_cnt} (of {len(verified)})",
+            f"{reviewed_cnt} of {len(verified)} ({disp_counts.get('ACCEPTED', 0)} Accepted)",
         ],
     ]
     tally_table = Table(
-        tally_data, colWidths=[21 * mm, 19 * mm, 19 * mm, 21 * mm, 27 * mm, 25 * mm, 46 * mm]
+        tally_data, colWidths=[20 * mm, 18 * mm, 18 * mm, 20 * mm, 26 * mm, 24 * mm, 52 * mm]
     )
     tally_table.setStyle(
         TableStyle(
@@ -246,6 +323,33 @@ def export_findings_pdf(
     detailed_findings = display_findings[:MAX_DETAILED_PDF_FINDINGS]
     summary_findings = display_findings[MAX_DETAILED_PDF_FINDINGS:]
 
+    # Deduplicate shared visual crops (e.g., Schedule B Clause 5.3.1 / Pavement Design Table 9-1)
+    # into indexed Evidence Exhibits rendered once rather than bloated across cards.
+    crop_usage_count: Counter[str] = Counter()
+    for f in detailed_findings:
+        fid = str(f.get("id", ""))
+        seen_in_finding: set[str] = set()
+        for cp in crops_map.get(fid, [])[:2]:
+            key = str(cp.resolve()) if cp.exists() else str(cp)
+            if key not in seen_in_finding:
+                seen_in_finding.add(key)
+                crop_usage_count[key] += 1
+
+    exhibit_registry: dict[str, tuple[str, Path, str]] = {}
+    exhibits_ordered: list[tuple[str, Path, str]] = []
+
+    for f in detailed_findings:
+        fid = str(f.get("id", ""))
+        prov_ids = _parse_prov_ids(f.get("provenance_ids_json"))
+        for cp in crops_map.get(fid, [])[:2]:
+            key = str(cp.resolve()) if cp.exists() else str(cp)
+            if crop_usage_count[key] >= 2 and key not in exhibit_registry and cp.exists():
+                ex_id = f"E{len(exhibits_ordered) + 1}"
+                label = _resolve_crop_label(cp, prov_ids, provenance_by_id)
+                ex_entry = (ex_id, cp, label)
+                exhibit_registry[key] = ex_entry
+                exhibits_ordered.append(ex_entry)
+
     for idx, f in enumerate(detailed_findings, start=1):
         fid = str(f.get("id", ""))
         ch_m = f.get("chainage_m")
@@ -269,7 +373,7 @@ def export_findings_pdf(
             f"{escape(str(f.get('rule_id', '')))} - "
             f"{escape(title_clean)}{badge}</b>"
         )
-        story.append(Paragraph(header_line, body_style))
+        card_flowables: list[Any] = [Paragraph(header_line, body_style)]
 
         detail_rows = [
             [
@@ -303,34 +407,74 @@ def export_findings_pdf(
                 ]
             )
         )
-        story.append(det_table)
-        story.append(Spacer(1, 3))
-        story.append(
-            Paragraph(
-                f"<b>Observation:</b> {escape(obs_clean)}", small_style
-            )
+        card_flowables.append(det_table)
+        card_flowables.append(Spacer(1, 3))
+        card_flowables.append(
+            Paragraph(f"<b>Observation:</b> {escape(obs_clean)}", small_style)
         )
-        story.append(
-            Paragraph(
-                f"<b>Recommended Action:</b> {escape(act_clean)}",
-                small_style,
-            )
+        card_flowables.append(
+            Paragraph(f"<b>Recommended Action:</b> {escape(act_clean)}", small_style)
         )
-        story.append(Paragraph(f"<b>Provenance:</b> {escape(src_str)}", small_style))
+        card_flowables.append(Paragraph(f"<b>Provenance:</b> {escape(src_str)}", small_style))
 
         if f.get("officer_name") or f.get("officer_remark"):
             officer_str = clean_export_text(
                 f"{f.get('officer_name') or 'Officer'}: {f.get('officer_remark') or ''}"
             )
-            story.append(Paragraph(f"<b>Officer Remark:</b> {escape(officer_str)}", small_style))
+            card_flowables.append(
+                Paragraph(f"<b>Officer Remark:</b> {escape(officer_str)}", small_style)
+            )
 
-        for crop_path in crops_map.get(fid, [])[:2]:
-            img_flow = _scaled_image_flowable(crop_path, max_w_pt=165 * mm, max_h_pt=65 * mm)
+        exhibit_refs: list[str] = []
+        inline_crops: list[tuple[Path, str]] = []
+        for cp in crops_map.get(fid, [])[:2]:
+            key = str(cp.resolve()) if cp.exists() else str(cp)
+            if key in exhibit_registry:
+                ex_id, _, ex_label = exhibit_registry[key]
+                ref_str = f"Evidence Exhibit {ex_id} ({ex_label})"
+                if ref_str not in exhibit_refs:
+                    exhibit_refs.append(ref_str)
+            elif cp.exists():
+                inline_crops.append((cp, _resolve_crop_label(cp, prov_ids, provenance_by_id)))
+
+        if exhibit_refs:
+            card_flowables.append(
+                Paragraph(
+                    f"<b>Evidence Exhibit:</b> See {escape('; '.join(exhibit_refs))}",
+                    small_style,
+                )
+            )
+
+        for cp, cp_label in inline_crops:
+            img_flow = _scaled_image_flowable(cp, max_w_pt=165 * mm, max_h_pt=56 * mm)
             if img_flow is not None:
-                story.append(Spacer(1, 3))
-                story.append(img_flow)
+                card_flowables.append(Spacer(1, 3))
+                card_flowables.append(
+                    Paragraph(f"<i>Source Crop: {escape(cp_label)}</i>", small_style)
+                )
+                card_flowables.append(img_flow)
 
-        story.append(Spacer(1, 8))
+        card_flowables.append(Spacer(1, 8))
+        story.append(KeepTogether(card_flowables))
+
+    if exhibits_ordered:
+        story.append(Paragraph(f"Indexed Evidence Exhibits ({len(exhibits_ordered)})", h2_style))
+        for ex_id, ex_path, ex_label in exhibits_ordered:
+            img_flow = _scaled_image_flowable(ex_path, max_w_pt=165 * mm, max_h_pt=105 * mm)
+            if img_flow is not None:
+                story.append(
+                    KeepTogether(
+                        [
+                            Paragraph(
+                                f"<b>Evidence Exhibit {ex_id}:</b> {escape(ex_label)}",
+                                body_style,
+                            ),
+                            Spacer(1, 3),
+                            img_flow,
+                            Spacer(1, 8),
+                        ]
+                    )
+                )
 
     if summary_findings:
         story.append(
@@ -398,5 +542,5 @@ def export_findings_pdf(
         )
         story.append(comp_table)
 
-    doc.build(story)
+    doc.build(story, canvasmaker=_NumberedFooterCanvas)
     return buf.getvalue()

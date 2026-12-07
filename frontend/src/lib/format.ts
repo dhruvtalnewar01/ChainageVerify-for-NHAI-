@@ -230,6 +230,12 @@ const RAW_ENUM_RE = new RegExp(
 export function formatReadableText(text: string | null | undefined): string {
   if (!text) return "";
   return text
+    .replace(/\s*\[Source:[^\]]*\]/g, "")
     .replace(RAW_ENUM_RE, (tok) => HUMAN_LABEL_MAP[tok] ?? tok)
-    .replace(/[\u2013\u2014]/g, "-");
+    .replace(/\bkm\/h\b/gi, "kmph")
+    .replace(/([A-Za-z0-9_.\-()])\s+!(\d+)/g, "$1!$2")
+    .replace(/\b(on\s+)?Curve\s+\(([^()]+?\([^()]+\))\)/gi, (_, p1, p2) => `${p1 ?? ""}Curve ${p2}`)
+    .replace(/[\u2013\u2014]/g, "-")
+    .replace(/\s{2,}/g, " ")
+    .trim();
 }

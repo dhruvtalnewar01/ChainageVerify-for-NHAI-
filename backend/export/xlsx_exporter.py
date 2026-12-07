@@ -10,6 +10,7 @@ from typing import Any
 import openpyxl  # type: ignore[import-untyped]
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side  # type: ignore[import-untyped]
 from openpyxl.utils import get_column_letter  # type: ignore[import-untyped]
+from openpyxl.worksheet.datavalidation import DataValidation  # type: ignore[import-untyped]
 
 from backend.ingest.chainage import format_chainage
 from backend.rules.models import (
@@ -88,7 +89,12 @@ def _format_sources(
 
 
 def _style_table_sheet(
-    ws: Any, headers: list[str], rows: list[list[Any]], sev_col_idx: int | None = None
+    ws: Any,
+    headers: list[str],
+    rows: list[list[Any]],
+    sev_col_idx: int | None = None,
+    enable_autofilter: bool = False,
+    review_status_col_idx: int | None = None,
 ) -> None:
     ws.append(headers)
     for col_i in range(1, len(headers) + 1):
@@ -123,6 +129,23 @@ def _style_table_sheet(
                 first_line = lines[0] if lines else ""
                 max_len = max(max_len, len(first_line))
         ws.column_dimensions[get_column_letter(col_i)].width = max(12, min(52, max_len + 4))
+
+    if enable_autofilter and headers:
+        last_col = get_column_letter(len(headers))
+        last_row = max(1, len(rows) + 1)
+        ws.auto_filter.ref = f"A1:{last_col}{last_row}"
+
+    if review_status_col_idx is not None:
+        dv = DataValidation(
+            type="list",
+            formula1='"PENDING,ACCEPTED,OVERRIDDEN,NOT_APPLICABLE"',
+            allow_blank=False,
+        )
+        dv.promptTitle = "Officer Disposition"
+        dv.prompt = "Choose PENDING, ACCEPTED, OVERRIDDEN, or NOT_APPLICABLE."
+        ws.add_data_validation(dv)
+        col_let = get_column_letter(review_status_col_idx)
+        dv.add(f"{col_let}2:{col_let}{max(2, len(rows) + 1)}")
 
 
 def export_findings_xlsx(
@@ -193,6 +216,7 @@ def export_findings_xlsx(
         ],
         ["Total Package LLM Cost (incl. Cached Spans, USD)", pkg_cost],
     ]
+    inr_per_usd = 84.5
     for row in meta_rows:
         ws_sum.append(row)
         r_num = ws_sum.max_row
@@ -207,6 +231,16 @@ def export_findings_xlsx(
             "Total Package LLM Cost (incl. Cached Spans, USD)",
         ):
             val_cell.number_format = "$#,##0.0000"
+            usd_val = float(row[1])
+            inr_val = usd_val * inr_per_usd
+            inr_text = (
+                f"${usd_val:.2f} USD (~INR {round(inr_val):,} @ {inr_per_usd:.1f} INR/USD)"
+                if usd_val >= 0.05
+                else f"${usd_val:.4f} USD (~INR {inr_val:.2f} @ {inr_per_usd:.1f} INR/USD)"
+            )
+            inr_cell = ws_sum.cell(row=r_num, column=3, value=inr_text)
+            inr_cell.font = _BODY_FONT
+            inr_cell.border = _THIN_BORDER
 
     ws_sum.append([])
     ws_sum.append(["Severity Tally (Verified Findings)", "Count"])
@@ -252,8 +286,9 @@ def export_findings_xlsx(
         ws_sum.cell(row=r_num, column=2).border = _THIN_BORDER
         ws_sum.cell(row=r_num, column=2).number_format = "#,##0"
 
-    ws_sum.column_dimensions["A"].width = 36
-    ws_sum.column_dimensions["B"].width = 48
+    ws_sum.column_dimensions["A"].width = 38
+    ws_sum.column_dimensions["B"].width = 44
+    ws_sum.column_dimensions["C"].width = 40
 
     # Sheet 2: Verified Findings
     ws_ver = wb.create_sheet("Verified Findings")
@@ -301,7 +336,14 @@ def export_findings_xlsx(
                 str(f.get("reviewed_at") or ""),
             ]
         )
-    _style_table_sheet(ws_ver, ver_headers, ver_rows, sev_col_idx=4)
+    _style_table_sheet(
+        ws_ver,
+        ver_headers,
+        ver_rows,
+        sev_col_idx=4,
+        enable_autofilter=True,
+        review_status_col_idx=13,
+    )
 
     # Sheet 3: Quarantined Findings
     ws_quar = wb.create_sheet("Quarantined Findings")
@@ -322,6 +364,12 @@ def export_findings_xlsx(
             ch_m = f.get("chainage_m")
             ch_str = format_chainage(float(ch_m)) if ch_m is not None else "Project-wide"
             raw_suite = str(f.get("suite", ""))
+            reason_str = clean_export_text(
+                str(
+                    f.get("quarantine_reason")
+                    or "Failed Deterministic Source Gate (provenance_verified=0)"
+                )
+            )
             quar_rows.append(
                 [
                     str(f.get("id", "")),
@@ -331,7 +379,7 @@ def export_findings_xlsx(
                     ch_str,
                     clean_export_text(str(f.get("title", ""))),
                     clean_export_text(str(f.get("extracted_value_summary", ""))),
-                    "Failed Deterministic Source Gate (provenance_verified=0)",
+                    reason_str,
                     clean_export_text(str(f.get("observation_text", ""))),
                 ]
             )
@@ -349,7 +397,7 @@ def export_findings_xlsx(
                 "Re-export with include_unverified=true to inspect quarantined candidates.",
             ]
         )
-    _style_table_sheet(ws_quar, quar_headers, quar_rows, sev_col_idx=4)
+    _style_table_sheet(ws_quar, quar_headers, quar_rows, sev_col_idx=4, enable_autofilter=True)
 
     # Sheet 4: Officer Disposition Log
     ws_log = wb.create_sheet("Officer Disposition Log")
@@ -380,7 +428,14 @@ def export_findings_xlsx(
                 str(f.get("reviewed_at") or ""),
             ]
         )
-    _style_table_sheet(ws_log, log_headers, log_rows, sev_col_idx=4)
+    _style_table_sheet(
+        ws_log,
+        log_headers,
+        log_rows,
+        sev_col_idx=4,
+        enable_autofilter=True,
+        review_status_col_idx=6,
+    )
 
     buf = io.BytesIO()
     wb.save(buf)
