@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,7 @@ from reportlab.pdfgen import canvas as pdfgen_canvas  # type: ignore[import-unty
 from reportlab.platypus import (  # type: ignore[import-untyped]
     Image,
     KeepTogether,
+    PageBreak,
     Paragraph,
     SimpleDocTemplate,
     Spacer,
@@ -131,6 +133,32 @@ class _NumberedFooterCanvas(pdfgen_canvas.Canvas):  # type: ignore[misc]
         self.restoreState()
 
 
+_EXPLICIT_PAGE_REF_RE = re.compile(
+    r"(?:^|\b(?:Schedule\s+[A-D]|Appendix|Annexure|Table|Plate)[^,;]*,\s*)"
+    r"(?:page|p\.?)\s*(\d+)\b(?!\s*[-\u2013\u2014]\s*\d+)",
+    re.IGNORECASE,
+)
+_SINGLE_PAGE_TOKEN_RE = re.compile(r"\b(?:page|p\.)\s*(\d+)\b", re.IGNORECASE)
+_MULTI_PAGE_RANGE_RE = re.compile(r"\bpages\s+\d+", re.IGNORECASE)
+
+
+def resolve_pdf_page_num(raw_page_num: Any, location_ref: Any = None) -> int | None:
+    """Resolve explicit page locator (e.g. 'Schedule A, p. 7') over chunk fallback page_num."""
+    loc_str = str(location_ref or "").strip()
+    if loc_str and not _MULTI_PAGE_RANGE_RE.search(loc_str):
+        m_pref = _EXPLICIT_PAGE_REF_RE.search(loc_str)
+        if m_pref:
+            return int(m_pref.group(1))
+        if raw_page_num is None or int(raw_page_num) == 1:
+            m_single = _SINGLE_PAGE_TOKEN_RE.search(loc_str)
+            if m_single:
+                return int(m_single.group(1))
+    if raw_page_num is None:
+        return None
+    pg = int(raw_page_num)
+    return pg if pg >= 1 else None
+
+
 def _resolve_crop_label(
     crop_path: Path,
     prov_ids: list[str],
@@ -151,7 +179,7 @@ def _resolve_crop_label(
         if sp is None:
             continue
         sp_fid = str(sp.get("file_id") or "")
-        sp_pg = sp.get("page_num")
+        sp_pg = resolve_pdf_page_num(sp.get("page_num"), sp.get("location_ref"))
         if target_fid is not None and sp_fid and sp_fid == target_fid and sp_pg == target_pg:
             fname = clean_export_text(str(sp.get("file_name") or sp_fid))
             return f"{fname}, Page {target_pg}"
@@ -160,7 +188,8 @@ def _resolve_crop_label(
         sp = provenance_by_id.get(pid)
         if sp is None:
             continue
-        if target_pg is not None and sp.get("page_num") == target_pg:
+        sp_pg = resolve_pdf_page_num(sp.get("page_num"), sp.get("location_ref"))
+        if target_pg is not None and sp_pg == target_pg:
             fname = clean_export_text(str(sp.get("file_name") or sp.get("file_id") or "Document"))
             return f"{fname}, Page {target_pg}"
 
@@ -458,6 +487,7 @@ def export_findings_pdf(
         story.append(KeepTogether(card_flowables))
 
     if exhibits_ordered:
+        story.append(PageBreak())
         story.append(Paragraph(f"Indexed Evidence Exhibits ({len(exhibits_ordered)})", h2_style))
         for ex_id, ex_path, ex_label in exhibits_ordered:
             img_flow = _scaled_image_flowable(ex_path, max_w_pt=165 * mm, max_h_pt=105 * mm)

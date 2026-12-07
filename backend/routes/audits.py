@@ -17,6 +17,7 @@ from sse_starlette.sse import EventSourceResponse
 
 from backend.config import Settings
 from backend.db.database import Database
+from backend.export.pdf_exporter import resolve_pdf_page_num
 from backend.ingest.chainage import ChainageControlPoint, PiecewiseChainageMapper
 from backend.ingest.excel_parser import extract_excel_context_rows
 from backend.ingest.pdf_streamer import render_page_crop
@@ -631,8 +632,10 @@ async def get_finding_evidence(finding_id: str, request: Request) -> FindingEvid
                 abs_file = (source_dir / str(sp["rel_path"])).resolve()
                 file_ext = str(sp["file_ext"]).lower()
 
-                if file_ext == ".pdf" and sp["page_num"] is not None and abs_file.exists():
-                    page_num = int(sp["page_num"])
+                if file_ext == ".pdf" and abs_file.exists():
+                    page_num = resolve_pdf_page_num(sp["page_num"], sp["location_ref"])
+                    if page_num is None:
+                        continue
                     bbox_tuple: tuple[float, float, float, float] | None = None
                     if sp["bbox_json"]:
                         try:

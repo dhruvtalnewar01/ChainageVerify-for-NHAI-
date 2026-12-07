@@ -9,7 +9,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Query, Request, Response
 
-from backend.export.pdf_exporter import export_findings_pdf
+from backend.export.pdf_exporter import export_findings_pdf, resolve_pdf_page_num
 from backend.export.xlsx_exporter import export_findings_xlsx
 from backend.ingest.pdf_streamer import render_page_crop
 from backend.models.api import ExportFormatType, FindingDetailDTO, UpdateReviewRequest
@@ -214,11 +214,11 @@ async def export_scrutiny_report(
             sp = provenance_by_id.get(str(pid))
             if sp is None:
                 continue
-            if str(sp.get("file_ext", "")).lower() == ".pdf" and sp.get("page_num") is not None:
-                file_tag = str(sp["file_id"])
-                pg_num = int(sp["page_num"])
-                if pg_num < 1:
+            if str(sp.get("file_ext", "")).lower() == ".pdf":
+                pg_num = resolve_pdf_page_num(sp.get("page_num"), sp.get("location_ref"))
+                if pg_num is None or pg_num < 1:
                     continue
+                file_tag = str(sp["file_id"])
                 cache_key = (file_tag, pg_num)
                 if cache_key not in rendered_crop_cache:
                     abs_pdf = (source_dir / str(sp["rel_path"])).resolve()

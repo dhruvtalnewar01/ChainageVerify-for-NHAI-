@@ -558,25 +558,26 @@ def _build_readme_index_html(
     tally = reviewed["tally"]
 
     deliverables = [
-        ("00", "Package Index", "00_README_Submission_Index.pdf", "PDF (2p)", "Package directory, deliverable map, NH-753B metrics & archive guide."),
-        ("01", "Concept Note", "01_Concept_Note/ChainageVerify_Concept_Note.pdf", "PDF (6p)", "Problem brief, 4-tier ingestion, NH-753B findings, officer review & ROI."),
-        ("02", "Architecture PNG", "02_Technical_Documentation/ChainageVerify_System_Architecture.png", "PNG (3562px)", "4-plane topology across ingestion, chainage spine, suites, gate & UI."),
-        ("03", "Scrutiny PDF", "03_Sample_Outputs_NH753B/ChainageVerify_NH753B_Scrutiny_Report.pdf", "PDF (11p)", "ReportLab appraisal pack with atomic cards & deduplicated exhibits."),
-        ("03", "Findings Matrix", "03_Sample_Outputs_NH753B/ChainageVerify_NH753B_Observation_Matrix.xlsx", "XLSX (4 tabs)", "Verified & quarantined rows, dropdowns, quarantine logs & INR cost."),
-        ("03", "Reviewed Sample", "03_Sample_Outputs_NH753B/ChainageVerify_NH753B_Officer_Reviewed_Sample.xlsx", "XLSX (4 tabs)", f"HITL workflow ({tally.get('ACCEPTED', 0)} ACCEPTED, {tally.get('OVERRIDDEN', 0)} OVERRIDDEN, {tally.get('PENDING', 0)} PENDING)."),
-        ("04", "Tech Reference", "02_Technical_Documentation/ChainageVerify_Technical_Documentation.pdf", "PDF (10p)", "Full spec: 20 API routes, 27 deterministic rules, benchmarks & roadmap."),
-        ("05", "Demo Video", "04_Prototype_Demo/ChainageVerify_Demo_Video.mp4", "MP4 (1080p)", "3m 12s UI walkthrough of intake, drawer, 3D twin & exports (both ZIPs)."),
-        ("05", "Pitch Deck", "04_Prototype_Demo/ChainageVerify_Pitch_Deck.pdf", "PDF (11s)", "11-slide visual executive briefing across real NH-753B proof points."),
-        ("05", "Video Link", "04_Prototype_Demo/Demo_Video_Link.txt", "Text", "Unlisted streaming URL, specs, 5 video chapters & calibration note."),
-        ("06", "Source Code", "05_Source_Code/ChainageVerify-for-NHAI/", "FastAPI+Next", "Sanitized repository (0 secrets, 0 raw DPR files) + SHA-256 manifest."),
+        ("00", "-", "Package Index", "00_README_Submission_Index.pdf", "PDF (2p)", "Package directory, NH-753B metrics & archive guide."),
+        ("01", "Deliv 1", "Concept Note", "01_Concept_Note/ChainageVerify_Concept_Note.pdf", "PDF (6p)", "Problem brief, 4-tier ingestion, findings, HITL & ROI."),
+        ("02", "Deliv 2", "Architecture PNG", "02_Technical_Documentation/ChainageVerify_System_Architecture.png", "PNG 3562px", "4-plane topology across ingestion, suites, gate & UI."),
+        ("02", "Deliv 4", "Tech Reference", "02_Technical_Documentation/ChainageVerify_Technical_Documentation.pdf", "PDF (10p)", "Full spec: 20 API routes, 27 rules, benchmarks & roadmap."),
+        ("03", "Deliv 3", "Scrutiny PDF", "03_Sample_Outputs_NH753B/ChainageVerify_NH753B_Scrutiny_Report.pdf", "PDF (11p)", "ReportLab appraisal pack with atomic cards & exhibits."),
+        ("03", "Deliv 3", "Findings Matrix", "03_Sample_Outputs_NH753B/ChainageVerify_NH753B_Observation_Matrix.xlsx", "XLSX (4t)", "Verified & quarantined rows, dropdowns, logs & INR cost."),
+        ("03", "Deliv 3", "Reviewed Sample", "03_Sample_Outputs_NH753B/ChainageVerify_NH753B_Officer_Reviewed_Sample.xlsx", "XLSX (4t)", f"HITL workflow ({tally.get('ACCEPTED', 0)} ACCEPTED, {tally.get('OVERRIDDEN', 0)} OVERRIDDEN, {tally.get('PENDING', 0)} PENDING)."),
+        ("04", "Deliv 5", "Demo Video", "04_Prototype_Demo/ChainageVerify_Demo_Video.mp4", "MP4 1080p", "3m 12s UI walkthrough of intake, 3D twin & exports."),
+        ("04", "Deliv 5", "Pitch Deck", "04_Prototype_Demo/ChainageVerify_Pitch_Deck.pdf", "PDF (11s)", "11-slide executive briefing across live NH-753B proof."),
+        ("04", "Deliv 5", "Video Link", "04_Prototype_Demo/Demo_Video_Link.txt", "Text", "Unlisted video URL, specs, chapters & calibration note."),
+        ("05", "-", "Source Code", "05_Source_Code/ChainageVerify-for-NHAI/", "FastAPI+Next", "Sanitized repo (0 secrets, 0 raw DPRs) + SHA-256."),
     ]
     rows_html = "\n".join(
         f"""<tr>
-          <td class="mono"><strong>{_esc(d[0])}</strong></td>
-          <td><strong>{_esc(d[1])}</strong></td>
-          <td class="mono">{_esc(d[2])}</td>
-          <td>{_esc(d[3])}</td>
-          <td>{_esc(d[4])}</td>
+          <td class="mono" style="white-space:nowrap;"><strong>{_esc(d[0])}</strong></td>
+          <td class="mono" style="white-space:nowrap;">{_esc(d[1])}</td>
+          <td><strong>{_esc(d[2])}</strong></td>
+          <td class="mono">{_esc(d[3])}</td>
+          <td style="white-space:nowrap;">{_esc(d[4])}</td>
+          <td>{_esc(d[5])}</td>
         </tr>"""
         for d in deliverables
     )
@@ -615,11 +616,12 @@ def _build_readme_index_html(
 <table class="index-table">
   <thead>
     <tr>
-      <th style="width: 4%;">Ref</th>
-      <th style="width: 15%;">Deliverable Item</th>
+      <th style="width: 5%; white-space:nowrap;">Folder</th>
+      <th style="width: 7%; white-space:nowrap;">NHAI</th>
+      <th style="width: 13%;">Deliverable Item</th>
       <th style="width: 34%;">Exact Path Inside Package</th>
       <th style="width: 9%;">Format</th>
-      <th style="width: 38%;">Purpose &amp; Contents</th>
+      <th style="width: 32%;">Purpose &amp; Contents</th>
     </tr>
   </thead>
   <tbody>
@@ -991,7 +993,7 @@ def _build_concept_note_html(
       <td class="mono"><strong>REC-001</strong></td>
       <td><span class="tag tag-crit">CRITICAL</span></td>
       <td><strong>23-Junction Count Mismatch:</strong> Appraisal PPT lists <code>29</code> vs Draft DPR <code>52</code> vs Schedule B <code>51</code> junctions.</td>
-      <td>Schedule B p.21 Tables 1-2 vs PATSC PPT Slide 15 vs Draft DPR Chapter 5.</td>
+      <td>Schedule B p.21 Tables 1-2 vs PATSC PPT Slide 16 vs Draft DPR Chapter 5.</td>
       <td>Resolves intersection scope ambiguity across 23 junctions before EPC lump-sum bidding.</td>
     </tr>
     <tr>
@@ -1731,7 +1733,7 @@ def _build_pitch_deck_html(
   </div>
   <div class="slide-body">{inner}</div>
   <div class="slide-foot">
-    <span>ChainageVerify | Team {_esc(meta.team_name)} ({_esc(meta.team_leader)})</span>
+    <span>ChainageVerify | Team {_esc(meta.team_name)} | {_esc(meta.team_leader)}</span>
     <span>Slide {idx} of 11</span>
   </div>
 </section>"""
@@ -1860,7 +1862,7 @@ def _build_pitch_deck_html(
                 <tr><td class="mono"><strong>PAV-002</strong></td><td>Flexible MCW BC 40 mm (&lt;50 mm min) &amp; Rigid MCW GSB 200 mm (&lt;300 mm min) across 3 docs</td><td>Schedule B p.25; Pavement Report p.88; TCS-13A</td></tr>
                 <tr><td class="mono"><strong>PAV-003</strong></td><td>50 mm DBM at 75 MSA vs IRC:37 130 mm (flags IITPAVE / IRC:SP:59 check over 250 mm geogrid WMM)</td><td>Pavement Design Report p.88</td></tr>
                 <tr><td class="mono"><strong>GEO-001/003</strong></td><td>Curves 131, 139, 151, 155, 189 radii below ruling min; transitions 90.0 m &lt; 92.8 m &amp; missing spirals</td><td>Curve Reports NH-753B.xlsx (HCR!116..200)</td></tr>
-                <tr><td class="mono"><strong>REC-001/002/004</strong></td><td>23-junction mismatch (29 vs 52 vs 51), omitted Minor Bridge Km 150+240, Sch-D IRC manual conflict</td><td>Sch-A p.7; Sch-B p.21/40; Sch-D p.1-2; PPT S15</td></tr>
+                <tr><td class="mono"><strong>REC-001/002/004</strong></td><td>23-junction mismatch (29 vs 52 vs 51), omitted Minor Bridge Km 150+240, Sch-D IRC manual conflict</td><td>Sch-A p.7; Sch-B p.21/40; Sch-D p.1-2; PPT S16</td></tr>
               </tbody>
             </table>""",
         ),

@@ -44,8 +44,12 @@ EXCLUDED_SOURCE_FILENAMES: frozenset[str] = frozenset({
     ".env.local",
     ".env.production",
     ".env.development",
-    ".DS_Store",
-    "Thumbs.db",
+    ".ds_store",
+    "thumbs.db",
+    "antigravity_master_prompt.md",
+    "antigravity_frontend_design_rules.md",
+    "chainageverify_prd.md",
+    "logo (2).jpg",
 })
 
 EXCLUDED_SOURCE_SUFFIXES: frozenset[str] = frozenset({

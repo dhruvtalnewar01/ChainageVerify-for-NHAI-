@@ -24,7 +24,11 @@ from backend.eval.run_benchmark import (
     evaluate_naive_baseline,
     run_benchmark_for_project,
 )
-from backend.export.pdf_exporter import export_findings_pdf
+from backend.export.pdf_exporter import (
+    _resolve_crop_label,
+    export_findings_pdf,
+    resolve_pdf_page_num,
+)
 from backend.export.xlsx_exporter import export_findings_xlsx
 from backend.ingest.pdf_streamer import PdfPageContent
 from backend.llm.cache import count_cached_responses
@@ -1928,5 +1932,79 @@ def test_pdf_exhibits_dedup_keeptogether_and_xlsx_autofilter_validation(tmp_path
         )
     finally:
         wb.close()
+
+
+def test_resolve_pdf_page_num_schedule_a_and_exhibits_page_break(tmp_path: Path) -> None:
+    """Verify explicit 'p. 7' override for Schedule A crops and non-orphaned Exhibits heading."""
+    import pymupdf as fitz_mod
+
+    assert resolve_pdf_page_num(1, "Schedule A, p. 7, Minor Bridges table, item 14") == 7
+    assert resolve_pdf_page_num(19, "Report pages 19-22; page 26") == 19
+    assert resolve_pdf_page_num(25, "Page 25") == 25
+
+    crop_p7 = tmp_path / "sch_a_p7.png"
+    shared_p7 = tmp_path / "sch_a_shared_p7.png"
+    Image.new("RGB", (320, 180), color=(240, 244, 248)).save(crop_p7)
+    Image.new("RGB", (320, 180), color=(236, 240, 244)).save(shared_p7)
+    prov = {
+        "sp_scha_p7": {
+            "id": "sp_scha_p7",
+            "file_id": "scha",
+            "file_name": "Schedule A (NH-753B).pdf",
+            "location_ref": "Schedule A, p. 7, Minor Bridges table, item 14",
+            "page_num": 1,
+        }
+    }
+    assert _resolve_crop_label(crop_p7, ["sp_scha_p7"], prov) == "Schedule A (NH-753B).pdf, Page 7"
+
+    pdf_bytes = export_findings_pdf(
+        project={"id": "p1", "name": "NH-753B Netrang-Sagbara", "irc_standard": "IRC_SP_84_2019"},
+        audit_run={"id": "r1", "status": "COMPLETED"},
+        findings=[
+            {
+                "id": "f-rec",
+                "rule_id": "REC-002",
+                "suite": "RECONCILIATION",
+                "severity": "MAJOR",
+                "title": "Schedule A MINOR_BRIDGE Unaccounted in Schedule B",
+                "chainage_m": 148022.667,
+                "extracted_value_summary": "Minor Bridge Km 150+240",
+                "expected_rule_summary": "Match in Schedule B",
+                "irc_clause_ref": "IRC:SP:84-2019",
+                "observation_text": "Minor bridge on p. 7 is omitted in Schedule B.",
+                "suggested_action": "Add missing minor bridge row to Schedule B.",
+                "provenance_ids_json": json.dumps(["sp_scha_p7"]),
+                "provenance_verified": 1,
+                "review_status": "PENDING",
+            },
+            {
+                "id": "f-rec-2",
+                "rule_id": "REC-002",
+                "suite": "RECONCILIATION",
+                "severity": "MAJOR",
+                "title": "Schedule A MINOR_BRIDGE Span Mismatch",
+                "chainage_m": 149500.0,
+                "extracted_value_summary": "Minor Bridge span mismatch",
+                "expected_rule_summary": "Match in Schedule B",
+                "irc_clause_ref": "IRC:SP:84-2019",
+                "observation_text": "Second bridge row shares exhibit page 7.",
+                "suggested_action": "Reconcile span schedule in Schedule B.",
+                "provenance_ids_json": json.dumps(["sp_scha_p7"]),
+                "provenance_verified": 1,
+                "review_status": "PENDING",
+            },
+        ],
+        provenance_by_id=prov,
+        crop_paths_by_finding={"f-rec": [crop_p7, shared_p7], "f-rec-2": [shared_p7]},
+        include_unverified=False,
+    )
+    with fitz_mod.open(stream=pdf_bytes, filetype="pdf") as pdoc:  # type: ignore[no-untyped-call]
+        page_texts = [pg.get_text("text") for pg in pdoc]
+    assert len(page_texts) >= 2
+    assert "Source Crop: Schedule A (NH-753B).pdf, Page 7" in page_texts[0]
+    assert "Indexed Evidence Exhibits (1)" not in page_texts[-2]
+    assert "Indexed Evidence Exhibits (1)" in page_texts[-1]
+    assert "Evidence Exhibit E1: Schedule A (NH-753B).pdf, Page 7" in page_texts[-1]
+
 
 
