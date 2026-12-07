@@ -194,17 +194,16 @@ def collect_sanitized_source_files() -> list[tuple[Path, str]]:
     return collected
 
 
-def build_manifest_sha256(rel_paths: list[str], archive_label: str) -> str:
+def build_manifest_sha256(items: list[tuple[Path, str]], archive_label: str) -> str:
     """Format MANIFEST_SHA256.txt for deliverables 00_ through 04_ included in an archive."""
     lines = [
         f"# ChainageVerify - NHAI Innovation Hackathon 8.0 ({archive_label})",
         "# Format: <SHA-256>  <Size Bytes>  <Archive Path>",
         "",
     ]
-    for rel in rel_paths:
-        p = STAGING_DIR / rel
-        digest = sha256_file(p)
-        size_bytes = p.stat().st_size
+    for src_path, rel in items:
+        digest = sha256_file(src_path)
+        size_bytes = src_path.stat().st_size
         arc = f"{ARCHIVE_TOP_DIR}/{rel}"
         lines.append(f"{digest}  {size_bytes:>12d}  {arc}")
     lines.append("")
@@ -214,23 +213,21 @@ def build_manifest_sha256(rel_paths: list[str], archive_label: str) -> str:
 def write_submission_zip(
     out_zip: Path,
     *,
-    include_video: bool,
+    video_src: Path,
+    archive_label: str,
     source_files: list[tuple[Path, str]],
 ) -> int:
     """Write a compliant ZIP bundle with POSIX separators and return total archived file count."""
-    deliverable_rels = [
-        rel
+    deliverable_items: list[tuple[Path, str]] = [
+        (video_src if rel.endswith(".mp4") else STAGING_DIR / rel, rel)
         for rel in STAGED_DELIVERABLES
-        if include_video or not rel.endswith(".mp4")
     ]
-    label = "Primary Full Submission Archive" if include_video else "Portal-Safe Lite Submission Archive"
-    manifest_txt = build_manifest_sha256(deliverable_rels, label)
+    manifest_txt = build_manifest_sha256(deliverable_items, archive_label)
 
     tmp_zip = out_zip.with_suffix(".zip.tmp")
     total_files = 0
     with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
-        for rel in deliverable_rels:
-            src = STAGING_DIR / rel
+        for src, rel in deliverable_items:
             arcname = f"{ARCHIVE_TOP_DIR}/{rel}"
             comp = zipfile.ZIP_STORED if src.suffix.lower() == ".mp4" else zipfile.ZIP_DEFLATED
             zf.write(src, arcname=arcname, compress_type=comp)
@@ -258,8 +255,23 @@ def main() -> None:
     full_zip = REPO_ROOT / FULL_ZIP_NAME
     lite_zip = REPO_ROOT / LITE_ZIP_NAME
 
-    full_count = write_submission_zip(full_zip, include_video=True, source_files=source_files)
-    lite_count = write_submission_zip(lite_zip, include_video=False, source_files=source_files)
+    master_video = STAGING_DIR / "04_Prototype_Demo" / "ChainageVerify_Demo_Video.mp4"
+    portal_video = EXTERNAL_INPUTS_DIR / "ChainageVerify_Demo_Video_Portal.mp4"
+    if not portal_video.exists():
+        raise FileNotFoundError(f"Missing portal-optimized video: {portal_video}")
+
+    full_count = write_submission_zip(
+        full_zip,
+        video_src=master_video,
+        archive_label="Primary Full Submission Archive",
+        source_files=source_files,
+    )
+    lite_count = write_submission_zip(
+        lite_zip,
+        video_src=portal_video,
+        archive_label="Portal Upload Edition (with 1080p MP4 Demo)",
+        source_files=source_files,
+    )
 
     print(
         f"BUILT FULL ZIP: {full_zip.name} ({full_zip.stat().st_size:,} bytes, "
