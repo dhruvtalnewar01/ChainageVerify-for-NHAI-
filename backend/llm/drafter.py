@@ -16,7 +16,12 @@ from backend.ingest.chainage import format_chainage
 from backend.llm.cache import compute_cache_key, get_cached_response, upsert_cached_response
 from backend.llm.client import LlmClient
 from backend.models.extraction import DraftedObservation
-from backend.rules.models import AuditFindingCandidate, SeverityLiteral, SuiteLiteral
+from backend.rules.models import (
+    AuditFindingCandidate,
+    SeverityLiteral,
+    SuiteLiteral,
+    clean_export_text,
+)
 
 logger = logging.getLogger(__name__)
 _NUM_EXTRACT_RE = re.compile(r"(?<![A-Za-z0-9_])(\d+(?:,\d+)*(?:\.\d+)?)(?![A-Za-z0-9_])")
@@ -137,6 +142,7 @@ class DraftedFindingRecord:
     suggested_action: str
     provenance_ids: tuple[str, ...]
     provenance_verified: int
+    quarantine_reason: str | None = None
 
 
 def _extract_numeric_tokens(text: str) -> set[float]:
@@ -234,10 +240,9 @@ def evaluate_provenance_gate(
                 rejection_reasons=tuple(reasons),
             )
 
-    # Default grounded observation text (includes verified source tags)
-    source_tags = [f"{sp.file_name or sp.file_id} ({sp.location_ref})" for sp in linked_spans[:3]]
-    base_observation = f"{candidate.default_observation_text} [Source: {'; '.join(source_tags)}]"
-    base_action = candidate.default_suggested_action
+    # Default grounded observation text (citations live strictly in Provenance spans)
+    base_observation = clean_export_text(candidate.default_observation_text)
+    base_action = clean_export_text(candidate.default_suggested_action)
 
     if drafted_obs is None:
         return ProvenanceGateResult(
@@ -344,8 +349,8 @@ def evaluate_provenance_gate(
             rejection_reasons=tuple(draft_errors),
         )
 
-    obs_text = drafted_obs.observation_summary.strip() or base_observation
-    act_text = drafted_obs.suggested_compliance_action.strip() or base_action
+    obs_text = clean_export_text(drafted_obs.observation_summary.strip() or base_observation)
+    act_text = clean_export_text(drafted_obs.suggested_compliance_action.strip() or base_action)
     return ProvenanceGateResult(
         provenance_verified=True,
         llm_draft_accepted=True,
@@ -396,7 +401,7 @@ def _build_draft_prompt(
     evidence_lines = [
         (
             f"- file={sp.file_name or sp.file_id} | "
-            f"location={sp.location_ref} | raw={sp.raw_text[:300]}"
+            f"location={sp.location_ref} | raw={sp.raw_text[:700]}"
         )
         for sp in linked_spans
     ]
@@ -438,9 +443,11 @@ async def draft_and_gate_findings(
     if enable_llm_drafting and llm_client is not None and llm_client.is_configured and candidates:
         instructions = (
             "You are a Senior NHAI Highway Technical Scrutiny Officer. Rewrite the verified "
-            "finding into concise, formal scrutiny prose. STRICT RULE: Do NOT invent or modify "
-            "ANY number, chainage, thickness, count, cost, or file name. Cite only the exact "
-            "file names, locations, and numeric values provided in the input."
+            "finding into concise, formal scrutiny prose. STRICT RULES: (1) Do NOT invent or "
+            "modify ANY number, chainage, thickness, count, cost, or file name. (2) Always write "
+            "speed units as 'kmph' (never 'km/h'). (3) Never append inline '[Source: ...]' tags "
+            "in observation prose. (4) Use plain ASCII hyphens (never em/en dashes) and avoid "
+            "nested double parentheses. Cite exact provided file names, locations, and numbers."
         )
 
         pending_jobs: list[tuple[int, str, str]] = []
@@ -452,7 +459,7 @@ async def draft_and_gate_findings(
             cache_key = compute_cache_key(
                 model=cfg.openai_model_draft,
                 schema_name=DraftedObservation.__name__,
-                prompt_version="v1",
+                prompt_version="v2",
                 payload=f"{instructions}\n---\n{prompt}",
             )
             cached = await get_cached_response(conn, cache_key)
@@ -513,15 +520,20 @@ async def draft_and_gate_findings(
                 rule_id=cand.rule_id,
                 suite=cand.suite,
                 severity=cand.severity,
-                title=cand.title,
+                title=clean_export_text(cand.title),
                 chainage_m=cand.chainage_m,
-                extracted_value_summary=cand.extracted_value_summary,
-                expected_rule_summary=cand.expected_rule_summary,
-                irc_clause_ref=cand.irc_clause_ref,
+                extracted_value_summary=clean_export_text(cand.extracted_value_summary),
+                expected_rule_summary=clean_export_text(cand.expected_rule_summary),
+                irc_clause_ref=clean_export_text(cand.irc_clause_ref),
                 observation_text=gate.final_observation_text,
                 suggested_action=gate.final_suggested_action,
                 provenance_ids=cand.provenance_ids,
                 provenance_verified=1 if gate.provenance_verified else 0,
+                quarantine_reason=(
+                    "; ".join(gate.rejection_reasons)
+                    if not gate.provenance_verified and gate.rejection_reasons
+                    else None
+                ),
             )
         )
 
@@ -540,8 +552,8 @@ async def persist_findings(
                 id, audit_run_id, project_id, rule_id, suite, severity, title,
                 chainage_m, extracted_value_summary, expected_rule_summary,
                 irc_clause_ref, observation_text, suggested_action,
-                provenance_ids_json, provenance_verified, review_status
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING')
+                provenance_ids_json, provenance_verified, quarantine_reason, review_status
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING')
             """,
             (
                 f.id,
@@ -559,6 +571,7 @@ async def persist_findings(
                 f.suggested_action,
                 json.dumps(list(f.provenance_ids)),
                 f.provenance_verified,
+                f.quarantine_reason,
             ),
         )
     await conn.commit()

@@ -534,6 +534,7 @@ def _parse_curve_sheet(
             )
         )
 
+    clean_sheet = sheet_name.strip() or sheet_name
     sheet_curves: list[ParsedCurve] = []
     sheet_spans: list[ParsedProvenanceSpan] = []
     max_col = max(col_map.values()) + 1
@@ -593,18 +594,34 @@ def _parse_curve_sheet(
                     default_speed,
                 )
                 combined_curve_no = r1.curve_no or r0.curve_no or r2.curve_no
-                combined_start = r0.start_m if r0.start_m is not None else r1.start_m
-                combined_end = r2.end_m if r2.end_m is not None else r1.end_m
+                # When r0/r1/r2 share the same Curve No (grouped multi-row block), span full
+                # transition-to-transition limits. When rows have distinct Sr. No. entries
+                # (e.g. 228=Entry Spiral, 229=Circular Arc, 230=Exit Spiral), bind strictly to r1's
+                # own chainage with zero adjacent-row spillover.
+                same_curve_id = bool(
+                    r1.curve_no
+                    and r0.curve_no
+                    and r1.curve_no.strip().lower() == r0.curve_no.strip().lower()
+                )
+                if same_curve_id:
+                    own_start = r0.start_m if r0.start_m is not None else r1.start_m
+                    own_end = r2.end_m if r2.end_m is not None else r1.end_m
+                else:
+                    own_start = r1.start_m if r1.start_m is not None else r1.hip_m
+                    own_end = r1.end_m if r1.end_m is not None else r1.hip_m
                 prov_id = str(uuid.uuid4())
-                combined_raw = f"{r1.raw_text} || Entry: {r0.raw_text} || Exit: {r2.raw_text}"
+                combined_raw = (
+                    f"{r1.raw_text} || Entry ({clean_sheet}!{r0.row_num}): {r0.raw_text} "
+                    f"|| Exit ({clean_sheet}!{r2.row_num}): {r2.raw_text}"
+                )
                 sheet_spans.append(
                     ParsedProvenanceSpan(
                         id=prov_id,
                         project_id=project_id,
                         file_id=file_id,
-                        location_ref=f"{sheet_name}!{r1.row_num}",
+                        location_ref=f"{clean_sheet}!{r1.row_num}",
                         page_num=None,
-                        sheet_name=sheet_name,
+                        sheet_name=clean_sheet,
                         cell_ref=f"A{r0.row_num}:{end_col_letter}{r2.row_num}",
                         bbox_json=None,
                         raw_text=combined_raw,
@@ -618,8 +635,8 @@ def _parse_curve_sheet(
                         curve_no=combined_curve_no,
                         chainage_system=chainage_system,
                         hip_chainage_m=r1.hip_m,
-                        start_ch_m=combined_start,
-                        end_ch_m=combined_end,
+                        start_ch_m=own_start,
+                        end_ch_m=own_end,
                         radius_m=r1.radius_m,
                         deflection_deg=combined_delta,
                         transition_len_m=combined_ls,
@@ -643,9 +660,9 @@ def _parse_curve_sheet(
                 id=prov_id,
                 project_id=project_id,
                 file_id=file_id,
-                location_ref=f"{sheet_name}!{r.row_num}",
+                location_ref=f"{clean_sheet}!{r.row_num}",
                 page_num=None,
-                sheet_name=sheet_name,
+                sheet_name=clean_sheet,
                 cell_ref=f"A{r.row_num}:{end_col_letter}{r.row_num}",
                 bbox_json=None,
                 raw_text=r.raw_text,
@@ -1207,11 +1224,20 @@ def extract_excel_context_rows(
     wb_values = openpyxl.load_workbook(xlsx_path, data_only=True, read_only=True)
     wb_formulas = openpyxl.load_workbook(xlsx_path, data_only=False, read_only=True)
     try:
-        if sheet_name not in wb_values.sheetnames:
+        target_sheet: str | None = None
+        if sheet_name in wb_values.sheetnames:
+            target_sheet = sheet_name
+        else:
+            req_clean = sheet_name.strip().lower()
+            target_sheet = next(
+                (s for s in wb_values.sheetnames if s.strip().lower() == req_clean),
+                None,
+            )
+        if target_sheet is None:
             return []
 
-        ws_v = wb_values[sheet_name]
-        ws_f = wb_formulas[sheet_name]
+        ws_v = wb_values[target_sheet]
+        ws_f = wb_formulas[target_sheet]
 
         start_row = max(1, row_num - radius)
         end_row = row_num + radius

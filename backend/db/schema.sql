@@ -158,6 +158,7 @@ CREATE TABLE IF NOT EXISTS findings (
     suggested_action TEXT NOT NULL,
     provenance_ids_json TEXT NOT NULL,
     provenance_verified INTEGER NOT NULL DEFAULT 0 CHECK (provenance_verified IN (0, 1)),
+    quarantine_reason TEXT,
     review_status TEXT NOT NULL DEFAULT 'PENDING' CHECK (review_status IN ('PENDING', 'ACCEPTED', 'OVERRIDDEN', 'NOT_APPLICABLE')),
     officer_name TEXT,
     officer_remark TEXT,

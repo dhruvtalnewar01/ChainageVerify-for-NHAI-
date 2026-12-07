@@ -374,10 +374,28 @@ def run_pavement_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate
                 traffic_msa if traffic_msa is not None else 0.0,
             )
             min_crust = _lookup_min_flexible_crust(pav_cfg, msa_for_crust)
+            sched_b_flex = _best_pavement_for_role(
+                mcw_designs, "SCHEDULE_B", pavement_type="FLEXIBLE"
+            )
             for layer_attr, req_mm in min_crust.items():
                 actual = getattr(primary_pav, layer_attr)
                 if actual is not None and actual < (req_mm - tol_mm):
                     deficit = req_mm - actual
+                    wmm_val = primary_pav.wmm_mm or (
+                        sched_b_flex.wmm_mm if sched_b_flex is not None else None
+                    )
+                    if layer_attr == "dbm_mm" and wmm_val is not None and wmm_val >= 250.0:
+                        action_text = (
+                            f"Verify mechanistic-empirical (IITPAVE / IRC:SP:59) design "
+                            f"justification for adopting {actual:.0f} mm DBM over "
+                            f"{wmm_val:.0f} mm geogrid-reinforced WMM against Schedule B "
+                            f"Clause 5.3.1, or revise DBM thickness to meet IRC:37-2018 "
+                            f"(>= {req_mm:.0f} mm)."
+                        )
+                    else:
+                        action_text = (
+                            f"Increase {_LAYER_LABELS[layer_attr]} to >= {req_mm:.0f} mm."
+                        )
                     findings.append(
                         AuditFindingCandidate(
                             rule_id="PAV-003",
@@ -398,9 +416,7 @@ def run_pavement_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate
                                 f"Designed {_LAYER_LABELS[layer_attr]} ({actual:.0f} mm) is below "
                                 f"the {req_mm:.0f} mm minimum for {msa_for_crust:.0f} MSA."
                             ),
-                            default_suggested_action=(
-                                f"Increase {_LAYER_LABELS[layer_attr]} to >= {req_mm:.0f} mm."
-                            ),
+                            default_suggested_action=action_text,
                             provenance_ids=(primary_pav.provenance_id,),
                             expected_span_tokens=(f"{actual:g}",),
                         )

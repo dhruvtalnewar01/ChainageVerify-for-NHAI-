@@ -60,7 +60,10 @@ from backend.rules.models import (
     TcsSegmentRecord,
     TrafficSurveyRecord,
     VerificationBundle,
+    clean_export_text,
+    load_irc_catalog,
 )
+from backend.rules.suite_geometry import _compute_required_transition_m
 
 
 def test_suite_a_chainage_checks() -> None:
@@ -1117,7 +1120,7 @@ def test_pdf_concise_formatting_and_35_crop_summary_table() -> None:
     """Fix 6: Readable IRC/terrain labels, tallies, and compact table past finding #35."""
     import pymupdf as fitz_mod
 
-    findings = [
+    findings: list[dict[str, Any]] = [
         {
             "id": f"f-{i}",
             "rule_id": f"CHN-00{i % 5 + 1}",
@@ -1159,8 +1162,9 @@ def test_pdf_concise_formatting_and_35_crop_summary_table() -> None:
         full_text = "\n".join(pg.get_text("text") for pg in pdf_doc)
     assert "IRC:SP:84-2019 (4-Lane Highway)" in full_text
     assert "Plain & Rolling" in full_text
-    assert "2 / 2 (of 40)" in full_text
+    assert "2 of 40 (2 Accepted)" in full_text
     assert "Additional Findings Summary Table (5 remaining items)" in full_text
+    assert "Page 1 of" in full_text
 
 
 async def test_live_naive_llm_benchmark_stratified_and_metadata(tmp_path: Path) -> None:
@@ -1593,6 +1597,335 @@ def test_xlsx_dual_cost_and_human_labels_strip_dashes(tmp_path: Path) -> None:
         assert "Pavement Design Report" in joined
         assert "Draft DPR" in joined
         assert "printed pages 30-31" in joined
+    finally:
+        wb.close()
+
+
+def test_curve_155_geo001_recall_196_ceil_rounding_and_title_hygiene() -> None:
+    """Verify Curve 155 GEO-001 gate, ceil 1dp rounding, Curve 196 speed zone, and hygiene."""
+    cat = load_irc_catalog("IRC_SP_84_2019")
+    tcfg = cat["horizontal_alignment"]["transition_curve"]
+    assert _compute_required_transition_m(tcfg, 80.0, 230.0, "PLAIN_ROLLING") == 92.8
+    assert _compute_required_transition_m(tcfg, 80.0, 1200.0, "PLAIN_ROLLING") == 17.8
+    assert _compute_required_transition_m(tcfg, 100.0, 1200.0, "PLAIN_ROLLING") == 35.9
+
+    bundle = VerificationBundle(
+        project_id="p-geo",
+        irc_standard="IRC_SP_84_2019",
+        terrain_class="PLAIN_ROLLING",
+        curves=(
+            CurveRecord(
+                id="c-155",
+                curve_no="155",
+                chainage_system="design",
+                hip_chainage_m=None,
+                start_ch_m=140089.62,
+                end_ch_m=140130.61,
+                radius_m=230.0,
+                deflection_deg=32.63,
+                transition_len_m=90.0,
+                superelevation_pct=7.0,
+                extra_widening_m=1.2,
+                design_speed_kmph=80.0,
+                provenance_id="sp155",
+            ),
+            CurveRecord(
+                id="c-196",
+                curve_no="196",
+                chainage_system="design",
+                hip_chainage_m=None,
+                start_ch_m=144641.92,
+                end_ch_m=145376.45,
+                radius_m=1200.0,
+                deflection_deg=35.07,
+                transition_len_m=None,
+                superelevation_pct=None,
+                extra_widening_m=None,
+                design_speed_kmph=80.0,
+                provenance_id="sp196",
+            ),
+        ),
+        speed_deviation_zones=(
+            SpeedDeviationZoneRecord(
+                id="z1",
+                start_ch_m=138563.0,
+                end_ch_m=140579.0,
+                length_m=2016.0,
+                speed_kmph=80.0,
+                zone_label="Annexure-II",
+                provenance_id="spz",
+            ),
+            SpeedDeviationZoneRecord(
+                id="z2",
+                start_ch_m=140983.0,
+                end_ch_m=145513.0,
+                length_m=4530.0,
+                speed_kmph=80.0,
+                zone_label="Annexure-II",
+                provenance_id="spz",
+            ),
+        ),
+    )
+    findings = run_verification_bundle(bundle)
+    geo1 = [f for f in findings if f.rule_id == "GEO-001"]
+    assert len(geo1) == 1
+    assert "155" in geo1[0].title
+    assert "((" not in geo1[0].title
+    assert "))" not in geo1[0].title
+
+    geo3_155 = [f for f in findings if f.rule_id == "GEO-003" and "155" in f.title]
+    assert len(geo3_155) == 1 and "92.8 m" in geo3_155[0].expected_rule_summary
+    geo3_196 = [f for f in findings if f.rule_id == "GEO-003" and "196" in f.title]
+    assert len(geo3_196) == 1 and "17.8 m" in geo3_196[0].expected_rule_summary
+    assert not any(f.rule_id == "GEO-005" for f in findings)
+
+    spans = {
+        "sp155": ProvenanceSpanRow(
+            id="sp155",
+            project_id="p-geo",
+            file_id="f1",
+            file_name="Curve Reports NH-753B.xlsx",
+            location_ref="HCR!159",
+            page_num=None,
+            sheet_name="HCR",
+            cell_ref="A158:U160",
+            raw_text=(
+                "155 | 230.000m | 140+089.62m | 140+130.61m | Right | 80 km/h | 7 | 1.2 "
+                "|| Entry (HCR!158): 154 | 90.000m | 139+999.62m | 140+089.62m"
+            ),
+            numeric_value=230.0,
+        )
+    }
+    gate_res = evaluate_provenance_gate(geo1[0], "p-geo", spans, None)
+    assert gate_res.provenance_verified is True
+    assert "[Source:" not in gate_res.final_observation_text
+
+    hygiene_cleaned = clean_export_text(
+        "Curve (112 (Km 132+106.92)) adopts 80 km/h \u2014 cited in HCR !116 [Source: X.xlsx]"
+    )
+    assert "km/h" not in hygiene_cleaned
+    assert "kmph" in hygiene_cleaned
+    assert "[Source:" not in hygiene_cleaned
+    assert "HCR!116" in hygiene_cleaned
+    assert "Curve 112 (Km 132+106.92)" in hygiene_cleaned
+    assert "\u2014" not in hygiene_cleaned
+
+
+async def test_pav003_dbm_iitpave_ircsp59_and_non_inferred_tcs_persist(tmp_path: Path) -> None:
+    """Verify IITPAVE/IRC:SP:59 action on 50mm DBM and rejection of inferred LLM TCS rows."""
+    from backend.llm.extractors import (
+        ExtractionStats,
+        ManifestFileRow,
+        _persist_tcs_extraction,
+    )
+    from backend.models.extraction import TcsScheduleExtraction
+
+    bundle = VerificationBundle(
+        project_id="p-pav",
+        irc_standard="IRC_SP_84_2019",
+        pavement_designs=(
+            PavementDesignRecord(
+                "pv1", "PAVEMENT_DESIGN", "FLEXIBLE", "unspecified", None, None,
+                20.0, 75.0, 50.0, 50.0, 250.0, 200.0, None, None, "sp1",
+            ),
+            PavementDesignRecord(
+                "pv2", "SCHEDULE_B", "FLEXIBLE", "unspecified", None, None,
+                None, 75.0, 50.0, 50.0, 250.0, 200.0, None, None, "sp2",
+            ),
+        ),
+    )
+    findings = run_verification_bundle(bundle)
+    pav3_dbm = [
+        f for f in findings if f.rule_id == "PAV-003" and "DBM" in f.extracted_value_summary
+    ]
+    assert len(pav3_dbm) == 1
+    assert "IITPAVE" in pav3_dbm[0].default_suggested_action
+    assert "IRC:SP:59" in pav3_dbm[0].default_suggested_action
+    assert "250 mm geogrid-reinforced WMM" in pav3_dbm[0].default_suggested_action
+
+    db_path = tmp_path / "tcs_reject.db"
+    db = await init_db(db_path)
+    async with db.connection() as conn:
+        await conn.execute(
+            "INSERT INTO projects (id, name, source_dir, irc_standard, created_at, updated_at) "
+            "VALUES ('p1', 'NH', 'C:/x', 'IRC_SP_84_2019', '2026-01-01', '2026-01-01')"
+        )
+        await conn.execute(
+            "INSERT INTO manifest_files (id, project_id, rel_path, file_name, file_ext, "
+            "file_size_bytes, sha256, tier, artifact_role, page_or_sheet_count, "
+            "scanned_page_count, parse_status) "
+            "VALUES ('f1', 'p1', 'tcs.pdf', 'tcs.pdf', '.pdf', 100, 'abc', 2, "
+            "'TCS_SCHEDULE', 4, 0, 'PARSED')"
+        )
+        await conn.commit()
+        frow = ManifestFileRow(
+            id="f1",
+            project_id="p1",
+            rel_path="tcs.pdf",
+            file_name="tcs.pdf",
+            file_ext=".pdf",
+            tier=2,
+            artifact_role="TCS_SCHEDULE",
+            abs_path=tmp_path / "tcs.pdf",
+        )
+        stats = ExtractionStats()
+        await _persist_tcs_extraction(
+            conn=conn,
+            project_id="p1",
+            file_row=frow,
+            page_num=3,
+            page_text="153+120 153+230 110 TCS-1 Four-Lane",
+            extracted=TcsScheduleExtraction(
+                segments=[
+                    TcsSegmentItem(
+                        chainage_system="design",
+                        start_chainage_raw="153+120",
+                        end_chainage_raw="153+230",
+                        start_ch_m=153120.0,
+                        end_ch_m=153230.0,
+                        tcs_type="TCS-8B",
+                        source_location="Pages 3-4, row 89 inferred from chainage continuity",
+                        raw_text="153+120 153+230 TCS-8B",
+                    )
+                ]
+            ),
+            stats=stats,
+            reject_inferred=True,
+        )
+        assert stats.tcs_inserted == 0
+
+
+def test_pdf_exhibits_dedup_keeptogether_and_xlsx_autofilter_validation(tmp_path: Path) -> None:
+    """Verify PDF Exhibit dedup, footers, XLSX AutoFilter, DataValidation, and INR cost."""
+    import pymupdf as fitz_mod
+
+    shared_crop = tmp_path / "sb_p25.png"
+    unique_crop = tmp_path / "pdr_p88.png"
+    Image.new("RGB", (320, 180), color=(235, 240, 245)).save(shared_crop)
+    Image.new("RGB", (320, 180), color=(235, 245, 240)).save(unique_crop)
+
+    findings: list[dict[str, Any]] = [
+        {
+            "id": "f-1",
+            "rule_id": "PAV-002",
+            "suite": "PAVEMENT",
+            "severity": "CRITICAL",
+            "title": "Crust Deficit Draft DPR",
+            "chainage_m": None,
+            "extracted_value_summary": "BC=40 mm",
+            "expected_rule_summary": "BC >= 50 mm",
+            "irc_clause_ref": "Schedule B Clause 5.3.1",
+            "observation_text": "BC is 40 mm vs 50 mm minimum.",
+            "suggested_action": "Increase BC to 50 mm.",
+            "provenance_ids_json": json.dumps(["sp_sb", "sp_pdr"]),
+            "provenance_verified": 1,
+            "review_status": "PENDING",
+        },
+        {
+            "id": "f-2",
+            "rule_id": "PAV-002",
+            "suite": "PAVEMENT",
+            "severity": "CRITICAL",
+            "title": "Crust Deficit TCS",
+            "chainage_m": None,
+            "extracted_value_summary": "GSB=200 mm",
+            "expected_rule_summary": "GSB >= 300 mm",
+            "irc_clause_ref": "Schedule B Clause 5.3.1",
+            "observation_text": "GSB is 200 mm vs 300 mm minimum.",
+            "suggested_action": "Increase GSB to 300 mm.",
+            "provenance_ids_json": json.dumps(["sp_sb"]),
+            "provenance_verified": 1,
+            "review_status": "PENDING",
+        },
+        {
+            "id": "f-q",
+            "rule_id": "REC-002",
+            "suite": "RECONCILIATION",
+            "severity": "MAJOR",
+            "title": "Quarantined Item",
+            "chainage_m": 148022.667,
+            "extracted_value_summary": "Bridge unmatched",
+            "expected_rule_summary": "Match in Schedule B",
+            "irc_clause_ref": "IRC:SP:84-2019",
+            "observation_text": "Bridge unmatched in Schedule B.",
+            "suggested_action": "Reconcile Schedule A & B.",
+            "provenance_ids_json": "[]",
+            "provenance_verified": 0,
+            "quarantine_reason": (
+                "Anti-contradiction gate triggered: draft contains 'does not verify'"
+            ),
+            "review_status": "PENDING",
+        },
+    ]
+    prov = {
+        "sp_sb": {
+            "id": "sp_sb",
+            "file_id": "sb",
+            "file_name": "Schedule B.pdf",
+            "location_ref": "Page 25",
+            "page_num": 25,
+        },
+        "sp_pdr": {
+            "id": "sp_pdr",
+            "file_id": "pdr",
+            "file_name": "Pavement Design Report.pdf",
+            "location_ref": "Page 88",
+            "page_num": 88,
+        },
+    }
+    pdf_bytes = export_findings_pdf(
+        project={"id": "p1", "name": "NH-753B Netrang-Sagbara", "irc_standard": "IRC_SP_84_2019"},
+        audit_run={"id": "r1", "status": "COMPLETED"},
+        findings=findings,
+        provenance_by_id=prov,
+        crop_paths_by_finding={"f-1": [shared_crop, unique_crop], "f-2": [shared_crop]},
+        include_unverified=False,
+    )
+    with fitz_mod.open(stream=pdf_bytes, filetype="pdf") as pdoc:  # type: ignore[no-untyped-call]
+        text = "\n".join(pg.get_text("text") for pg in pdoc)
+        total_imgs = sum(len(pg.get_images()) for pg in pdoc)
+    assert "Officer Reviewed" in text
+    assert "0 of 2 (0 Accepted)" in text
+    assert "Indexed Evidence Exhibits (1)" in text
+    assert "See Evidence Exhibit E1" in text
+    assert "Machine-Generated Findings Marked for NHAI Officer Review" in text
+    assert total_imgs == 2
+
+    xlsx_bytes = export_findings_xlsx(
+        project={"id": "p1", "name": "NH-753B Netrang-Sagbara", "irc_standard": "IRC_SP_84_2019"},
+        audit_run={
+            "id": "r1",
+            "status": "COMPLETED",
+            "api_tokens_in": 100,
+            "api_tokens_out": 50,
+            "estimated_cost_usd": 0.64,
+        },
+        findings=findings,
+        provenance_by_id=prov,
+        include_unverified=True,
+    )
+    out_xlsx = tmp_path / "ex.xlsx"
+    out_xlsx.write_bytes(xlsx_bytes)
+    wb = openpyxl.load_workbook(out_xlsx)
+    try:
+        ws_sum = wb["Executive Summary"]
+        sum_c_vals = [str(ws_sum.cell(r, 3).value or "") for r in range(1, ws_sum.max_row + 1)]
+        assert any("~INR 54" in v for v in sum_c_vals)
+        ws_ver = wb["Verified Findings"]
+        assert ws_ver.auto_filter.ref == "A1:P3"
+        assert len(ws_ver.data_validations.dataValidation) == 1
+        assert (
+            ws_ver.data_validations.dataValidation[0].formula1
+            == '"PENDING,ACCEPTED,OVERRIDDEN,NOT_APPLICABLE"'
+        )
+        ws_log = wb["Officer Disposition Log"]
+        assert ws_log.auto_filter.ref == "A1:I3"
+        assert len(ws_log.data_validations.dataValidation) == 1
+        ws_quar = wb["Quarantined Findings"]
+        assert (
+            ws_quar.cell(2, 8).value
+            == "Anti-contradiction gate triggered: draft contains 'does not verify'"
+        )
     finally:
         wb.close()
 

@@ -2565,6 +2565,7 @@ async def _persist_tcs_extraction(
     source_role_override: str | None = None,
     pages_by_num: dict[int, PdfPageContent] | None = None,
     seen_tcs_keys: set[tuple[str, float, float, str]] | None = None,
+    reject_inferred: bool = False,
 ) -> None:
     source_role = source_role_override or file_row.artifact_role
     default_pg = PdfPageContent(
@@ -2575,6 +2576,8 @@ async def _persist_tcs_extraction(
         tables=[],
     )
     for seg in extracted.segments:
+        if reject_inferred and seg.source_location and "inferred" in seg.source_location.lower():
+            continue
         start_m = parse_chainage(seg.start_chainage_raw) if seg.start_chainage_raw else None
         if start_m is None:
             start_m = seg.start_ch_m
@@ -3412,6 +3415,7 @@ async def _extract_pdf_file(
     struct_state: dict[str, Any] = {}
     cad_page_nums: set[int] = set()
     sec2_10_page_nums: set[int] = set()
+    det_tcs_pages: set[int] = set()
     sched_d_length_km: float | None = None
     sched_d_length_span_page: PdfPageContent | None = None
     sched_d_length_raw: str = ""
@@ -3707,6 +3711,7 @@ async def _extract_pdf_file(
                     page, table_state=tcs_table_state, source_role=role
                 )
                 if det_tcs.segments:
+                    det_tcs_pages.add(page.page_num)
                     await _persist_tcs_extraction(
                         conn,
                         project_id,
@@ -3758,6 +3763,7 @@ async def _extract_pdf_file(
             if det_tcs.segments or has_2_10_hdr or still_active:
                 sec2_10_page_nums.add(page.page_num)
             if det_tcs.segments:
+                det_tcs_pages.add(page.page_num)
                 await _persist_tcs_extraction(
                     conn,
                     project_id,
@@ -4116,7 +4122,16 @@ async def _extract_pdf_file(
                     pg = _resolve_chunk_page(traf.source_location, chunk)
                     await _persist_traffic_obj(traf, pg)
 
-            can_llm_tcs = (
+            has_uncovered_tcs_page = any(
+                p.page_num not in det_tcs_pages
+                and not (role == "TCS_SCHEDULE" and p.page_num in cad_page_nums)
+                and (
+                    role == "TCS_SCHEDULE"
+                    or p.page_num in sec2_10_page_nums
+                )
+                for p in chunk
+            )
+            can_llm_tcs = has_uncovered_tcs_page and (
                 role == "TCS_SCHEDULE"
                 or (
                     role in {"SCHEDULE_B", "CONTRACT_SCHEDULES"}
@@ -4129,18 +4144,25 @@ async def _extract_pdf_file(
                     instructions=(
                         "Extract Main Carriageway Typical Cross Section (TCS) intervals from "
                         "Section 2.10 or TCS Schedule tables, excluding drains, walls, and "
-                        "service/slip road width tables."
+                        "service/slip road width tables. Cite exact Page / Table / Row only; "
+                        "never emit inferred continuity rows."
                     ),
                     prompt=chunk_prompt,
                     text_format=TcsScheduleExtraction,
                     conn=conn,
                 )
                 if tcs_ext is not None and tcs_ext.segments:
-                    filtered_segs = tcs_ext.segments
+                    filtered_segs = [
+                        s
+                        for s in tcs_ext.segments
+                        if not (s.source_location and "inferred" in s.source_location.lower())
+                        and _resolve_item_page(s.source_location, pages_by_num, chunk[0])[0]
+                        not in det_tcs_pages
+                    ]
                     if role in {"SCHEDULE_B", "CONTRACT_SCHEDULES"} and sec2_10_page_nums:
                         filtered_segs = [
                             s
-                            for s in tcs_ext.segments
+                            for s in filtered_segs
                             if _resolve_item_page(s.source_location, pages_by_num, chunk[0])[0]
                             in sec2_10_page_nums
                         ]
@@ -4156,6 +4178,7 @@ async def _extract_pdf_file(
                             stats,
                             pages_by_num=pages_by_num,
                             seen_tcs_keys=seen_tcs_keys,
+                            reject_inferred=True,
                         )
 
             if (

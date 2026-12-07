@@ -53,6 +53,16 @@ def _lookup_speed_thresholds(
     return float(entry["ruling_min_m"]), float(entry["absolute_min_m"]), target
 
 
+def _ceil_1dp(value: float) -> float:
+    """Round minimum engineering thresholds conservatively upward to 1 decimal place."""
+    return math.ceil(value * 10.0 - 1e-9) / 10.0
+
+
+def _ceil_2dp(value: float) -> float:
+    """Round small engineering minimum widths conservatively upward to 2 decimal places."""
+    return math.ceil(value * 100.0 - 1e-9) / 100.0
+
+
 def _compute_required_transition_m(
     trans_cfg: dict[str, Any],
     design_speed_kmph: float,
@@ -74,7 +84,7 @@ def _compute_required_transition_m(
         else trans_cfg["empirical_coeff_plain_rolling"]
     )
     ls_emp = emp_coeff * (design_speed_kmph**2) / radius_m
-    return round(max(ls_comfort, ls_emp), 2)
+    return _ceil_1dp(max(ls_comfort, ls_emp))
 
 
 def _compute_required_extra_widening_m(
@@ -86,7 +96,7 @@ def _compute_required_extra_widening_m(
     wheelbase = float(ew_cfg["wheelbase_m"])
     mechanical = lanes * (wheelbase**2) / (2.0 * radius_m)
     psychological = design_speed_kmph / (9.5 * math.sqrt(radius_m))
-    return round(mechanical + psychological, 2)
+    return _ceil_2dp(mechanical + psychological)
 
 
 def _curve_label(curve: CurveRecord) -> str:
@@ -145,7 +155,7 @@ def run_geometry_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate
                             rule_id="GEO-005",
                             suite="GEOMETRY",
                             severity=sev_spd,
-                            title=f"Curve Speed Below Sanctioned Deviation Zone ({label})",
+                            title=f"Curve Speed Below Sanctioned Deviation Zone: Curve {label}",
                             chainage_m=ch_m,
                             extracted_value_summary=(
                                 f"Design speed={curve.design_speed_kmph:.0f} kmph"
@@ -177,7 +187,7 @@ def run_geometry_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate
                         rule_id="GEO-005",
                         suite="GEOMETRY",
                         severity="CRITICAL",
-                        title=f"Curve Design Speed Below IRC Minimum ({label})",
+                        title=f"Curve Design Speed Below IRC Minimum: Curve {label}",
                         chainage_m=ch_m,
                         extracted_value_summary=f"Design speed={curve.design_speed_kmph:.0f} kmph",
                         expected_rule_summary=(
@@ -206,7 +216,7 @@ def run_geometry_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate
                         rule_id="GEO-005",
                         suite="GEOMETRY",
                         severity="ADVISORY",
-                        title=f"Curve Design Speed Below Ruling Speed ({label})",
+                        title=f"Curve Design Speed Below Ruling Speed: Curve {label}",
                         chainage_m=ch_m,
                         extracted_value_summary=f"Design speed={curve.design_speed_kmph:.0f} kmph",
                         expected_rule_summary=f"Ruling design speed = {ruling_speed:.0f} kmph",
@@ -233,7 +243,7 @@ def run_geometry_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate
                         rule_id="GEO-001",
                         suite="GEOMETRY",
                         severity="CRITICAL",
-                        title=f"Horizontal Radius Below Absolute Minimum ({label})",
+                        title=f"Horizontal Radius Below Absolute Minimum: Curve {label}",
                         chainage_m=ch_m,
                         extracted_value_summary=(
                             f"Radius R={curve.radius_m:.1f} m at V={eff_speed:.0f} kmph"
@@ -263,7 +273,7 @@ def run_geometry_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate
                         rule_id="GEO-001",
                         suite="GEOMETRY",
                         severity="MAJOR",
-                        title=f"Horizontal Radius Below Ruling Minimum ({label})",
+                        title=f"Horizontal Radius Below Ruling Minimum: Curve {label}",
                         chainage_m=ch_m,
                         extracted_value_summary=(
                             f"Radius R={curve.radius_m:.1f} m at V={eff_speed:.0f} kmph"
@@ -292,7 +302,7 @@ def run_geometry_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate
                         rule_id="GEO-002",
                         suite="GEOMETRY",
                         severity="CRITICAL",
-                        title=f"Superelevation Exceeds IRC Maximum ({label})",
+                        title=f"Superelevation Exceeds IRC Maximum: Curve {label}",
                         chainage_m=ch_m,
                         extracted_value_summary=f"Superelevation e={curve.superelevation_pct:.2f}%",
                         expected_rule_summary=(
@@ -328,7 +338,7 @@ def run_geometry_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate
                             rule_id="GEO-003",
                             suite="GEOMETRY",
                             severity=sev,
-                            title=f"Insufficient Spiral Transition Length ({label})",
+                            title=f"Insufficient Spiral Transition Length: Curve {label}",
                             chainage_m=ch_m,
                             extracted_value_summary=(
                                 f"Transition Ls={curve.transition_len_m:.1f} m "
@@ -357,7 +367,7 @@ def run_geometry_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate
                         rule_id="GEO-003",
                         suite="GEOMETRY",
                         severity="MAJOR",
-                        title=f"Missing Spiral Transition Length on Curve ({label})",
+                        title=f"Missing Spiral Transition Length on Curve {label}",
                         chainage_m=ch_m,
                         extracted_value_summary=(
                             f"Transition Ls not provided (R={curve.radius_m:.1f} m)"
@@ -393,7 +403,7 @@ def run_geometry_suite(bundle: VerificationBundle) -> list[AuditFindingCandidate
                         rule_id="GEO-004",
                         suite="GEOMETRY",
                         severity="MAJOR",
-                        title=f"Extra Widening Deficit on Tight Curve ({label})",
+                        title=f"Extra Widening Deficit on Tight Curve {label}",
                         chainage_m=ch_m,
                         extracted_value_summary=(
                             f"Extra widening={provided} at R={curve.radius_m:.1f} m"

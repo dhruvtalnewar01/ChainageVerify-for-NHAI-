@@ -876,3 +876,65 @@ def test_excel_formula_unit_cleanup_and_structure_gating(tmp_path: Path) -> None
     assert ext_dpr.vup_count_stated == 7
     assert ext_dpr.lvup_count_stated == 12
     assert ext_dpr.bus_bay_count_stated == 7
+
+
+def test_distinct_srno_curve_row_alignment_and_trimmed_hcr_context(tmp_path: Path) -> None:
+    """Distinct Sr. No. spiral rows bind strictly to curve row chainage with trimmed HCR! ref."""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "HCR "
+    ws.append(
+        [
+            "Sr. No.",
+            "Radius",
+            "Transition Length",
+            "Start Station",
+            "End Station",
+            "Hand of Arc",
+            "Design Speed",
+            "Super Elevation",
+            "Extra Widening",
+            "Type",
+        ]
+    )
+    # Triplets: Curves 154/155/156, 228/229/230, 298/299/300 -> rows 2..10
+    scs = "Spiral-Curve-Spiral"
+    triplets: list[list[Any]] = [
+        [154, "", "90.000m", "139+999.62m", "140+089.62m", "", "80 km/h", "", "", scs],
+        [155, "230.000m", "", "140+089.62m", "140+130.61m", "Right", "80 km/h", 7, 1.2, scs],
+        [156, "", "90.000m", "140+130.61m", "140+220.61m", "", "80 km/h", "", "", scs],
+        [228, "", "130.000m", "150+713.29m", "150+843.29m", "", "80 km/h", "", "", scs],
+        [229, "360.000m", "", "150+843.29m", "150+909.26m", "Right", "80 km/h", 7, "", scs],
+        [230, "", "130.000m", "150+909.26m", "151+039.26m", "", "80 km/h", "", "", scs],
+        [298, "", "115.000m", "164+762.22m", "164+877.22m", "", "80 km/h", "", "", scs],
+        [299, "400.000m", "", "164+877.22m", "164+915.26m", "Right", "80 km/h", 5, "", scs],
+        [300, "", "115.000m", "164+915.26m", "165+030.26m", "", "80 km/h", "", "", scs],
+    ]
+    for r_vals in triplets:
+        ws.append(r_vals)
+
+    xlsx_path = tmp_path / "curve_align.xlsx"
+    wb.save(xlsx_path)
+
+    res = parse_curve_report(xlsx_path, project_id="p-hcr", file_id="f-hcr")
+    assert len(res.curves) == 3
+    by_no = {c.curve_no: c for c in res.curves}
+    spans_by_id = {sp.id: sp for sp in res.provenance_spans}
+
+    assert by_no["155"].start_ch_m == pytest.approx(140089.62)
+    assert by_no["155"].end_ch_m == pytest.approx(140130.61)
+    assert spans_by_id[by_no["155"].provenance_id].location_ref == "HCR!3"
+    assert spans_by_id[by_no["155"].provenance_id].sheet_name == "HCR"
+
+    assert by_no["229"].start_ch_m == pytest.approx(150843.29)
+    assert by_no["229"].end_ch_m == pytest.approx(150909.26)
+    assert spans_by_id[by_no["229"].provenance_id].location_ref == "HCR!6"
+
+    assert by_no["299"].start_ch_m == pytest.approx(164877.22)
+    assert by_no["299"].end_ch_m == pytest.approx(164915.26)
+    assert spans_by_id[by_no["299"].provenance_id].location_ref == "HCR!9"
+
+    # Context lookup using trimmed sheet name 'HCR' still resolves workbook tab 'HCR '
+    ctx = extract_excel_context_rows(xlsx_path, sheet_name="HCR", row_num=6, radius=1)
+    assert len(ctx) == 3
+    assert ctx[1][0] == "229"

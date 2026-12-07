@@ -56,6 +56,13 @@ class Database:
                 "roadway_element TEXT NOT NULL DEFAULT 'MCW'"
             )
 
+        async with conn.execute("PRAGMA table_info(findings)") as cur:
+            f_cols = {str(row["name"]) for row in await cur.fetchall()}
+        if f_cols and "quarantine_reason" not in f_cols:
+            await conn.execute(
+                "ALTER TABLE findings ADD COLUMN quarantine_reason TEXT"
+            )
+
         await conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS schedule_d_speed_zones (

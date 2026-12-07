@@ -292,9 +292,22 @@ def format_terrain_display(code: str) -> str:
     return _HUMAN_LABEL_MAP.get(key, key.replace("_", " & ").title())
 
 
+_INLINE_SOURCE_TAG_RE = re.compile(r"\s*\[Source:[^\]]*\]")
+_KM_PER_H_RE = re.compile(r"\bkm/h\b", re.IGNORECASE)
+_SHEET_BANG_SPACE_RE = re.compile(r"([A-Za-z0-9_.\-()])\s+!(\d+)")
+_NESTED_CURVE_PAREN_RE = re.compile(r"\b(on\s+)?Curve\s+\(([^()]+?\([^()]+\))\)", re.IGNORECASE)
+
+
 def clean_export_text(text: str) -> str:
-    """Normalize raw enum identifiers and strip stray en/em dashes from scrutiny prose."""
+    """Normalize enum tokens, speed units, sheet refs, source tags, and dashes."""
     if not text:
         return ""
-    normalized = _RAW_ENUM_TOKEN_RE.sub(lambda m: _HUMAN_LABEL_MAP[m.group(1)], text)
-    return normalized.replace("\u2013", "-").replace("\u2014", "-")
+    cleaned = _INLINE_SOURCE_TAG_RE.sub("", text)
+    cleaned = _RAW_ENUM_TOKEN_RE.sub(lambda m: _HUMAN_LABEL_MAP[m.group(1)], cleaned)
+    cleaned = _KM_PER_H_RE.sub("kmph", cleaned)
+    cleaned = _SHEET_BANG_SPACE_RE.sub(r"\1!\2", cleaned)
+    cleaned = _NESTED_CURVE_PAREN_RE.sub(
+        lambda m: f"{m.group(1) or ''}Curve {m.group(2)}", cleaned
+    )
+    cleaned = cleaned.replace("\u2013", "-").replace("\u2014", "-")
+    return re.sub(r"\s{2,}", " ", cleaned).strip()
